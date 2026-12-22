@@ -38,8 +38,12 @@
     estricto:   { tol: 0.7, ratio: 0.72, logro: 0,   rojo: true,  trans: 0.15 }
   };
   function nivel() { return NIVELES[S.cfg.nivel] || NIVELES.recreativo; }
+  // La latencia es tiempo REAL y la posición es tiempo de CANCIÓN: a 50 % de
+  // velocidad, 100 ms de retraso son solo 50 ms de canción.
+  function latCancion() { return S.cfg.latency * E().tempo(); }
   // Tope de latencia: con audífonos Bluetooth el retraso real pasa de 300 ms
   var LAT_MAX = 1.0;
+  var OCTAVA_YA = 0.16;   // s clavado en la nota, pero en otra octava, para mostrarlo en esa
   var PXPS = 120;         // píxeles por segundo (en tiempo reproducido)
 
   var S = {
@@ -48,6 +52,8 @@
     cfg: null, raf: 0, els: null, colors: null,
     // partido en curso
     notes: null, finPtr: 0, lineIdx: -1, trace: [],
+    puntual: null, ancla: null, corteT: 0, cortePos: 0, ultAdj: null, sinMuestra: 0,   // reloj de las muestras
+    retenidas: [], notaOida: null,
     score: 0, streak: 0, best: 0, wrapOff: 0,
     micMode: 'off', lastSampleT: 0, applyTimer: null, rendering: false,
     pendSemis: 0, pendTempo: 100,
@@ -950,7 +956,7 @@
       empujarDeshacer();
       olvidarNotas();
       cargarNotasDe(melodiaActiva());
-      resetRunFrom(E().position() - S.cfg.latency);
+      resetRunFrom(E().position() - latCancion());
       edMsg('Volví a la melodía original: ' + S.notes.length + ' plataformas.');
       SB.canta.redibujar();
     });
@@ -973,7 +979,7 @@
     grab.checked = !!S.cfg.grabar;
     grab.addEventListener('change', function () {
       S.cfg.grabar = grab.checked; saveCfg();
-      if (!grab.checked && S.grabando) { S.grabando = false; E().recStop(); }
+      if (!grab.checked && S.grabando) { S.grabando = false; E().recStop(); enchufarToma(null); }
       status(grab.checked
         ? 'Voy a grabar lo que cantes; queda guardado solo en este dispositivo.'
         : 'No grabaré tu voz.');
@@ -1122,14 +1128,32 @@
     if (!stream || !E().recSoportado()) return;
     S.tomaTrace = [];
     S.tomaTempo = E().tempo(); S.tomaSemis = E().semis();
-    S.grabando = E().recStart(stream);
-    if (!S.grabando) return;
+    S.grabando = E().recStart(streamToma(stream));
+    if (!S.grabando) { enchufarToma(null); return; }
     // El micrófono graba de corrido, pero la canción puede pausarse o saltar.
     // Se anota en qué punto de la canción cae cada trozo de grabación, para
     // poder recomponerla después en su sitio y con silencio en los huecos.
     S.grabBase = E().ctx().currentTime;
     S.tomaTramos = [];
     abrirTramo();
+  }
+
+  // No se graba el micrófono directo sino una salida propia a la que está
+  // enchufado: si el micrófono se corta o se cambia en medio de la canción, un
+  // MediaRecorder amarrado a él se detiene y se pierde todo lo cantado.
+  function streamToma(stream) {
+    var c = E().ctx();
+    S.tomaSal = null;
+    if (!c.createMediaStreamDestination) return stream;
+    S.tomaSal = c.createMediaStreamDestination();
+    enchufarToma(stream);
+    return S.tomaSal.stream;
+  }
+  function enchufarToma(stream) {
+    if (S.tomaEnt) { try { S.tomaEnt.disconnect(); } catch (e) {} S.tomaEnt = null; }
+    if (!stream || !S.tomaSal) return;
+    S.tomaEnt = E().ctx().createMediaStreamSource(stream);
+    S.tomaEnt.connect(S.tomaSal);
   }
 
   function abrirTramo() {
@@ -1174,6 +1198,7 @@
     var tramos = S.tomaTramos || [];
     var puntaje = S.score, songId = S.pkg && S.pkg.id;
     E().recStop().then(function (blob) {
+      if (!S.grabando) enchufarToma(null);
       if (!blob || !songId || traza.length < 20) return; // apenas cantaste: no la guardamos
       var toma = {
         id: songId + '-' + Date.now(),
@@ -1181,6 +1206,7 @@
         dur: traza.length ? traza[traza.length - 1].t - traza[0].t : 0,
         tempo: tempo, semis: semis, puntaje: puntaje,
         latencia: S.cfg.latency,
+        latCancion: S.cfg.latency * tempo,   // lo que de verdad se le restó a la traza
         tramos: tramos,
         blob: blob, trace: traza
       };
@@ -1342,34 +1368,129 @@
       + (S.notesEditadas ? ' Con tus plataformas editadas.' : ''));
   }
 
+  /* ---------------- avisos de captación ----------------
+     Mira el nivel que llega y dice, en una línea, si hay algo que arreglar.
+     Le basta crudo.rms, que siempre viene. Si canta-pitch.js informa además su
+     estado (opts.onEstado, info().saturado), se le cree a él. */
+  var AVISOS = {
+    sinSenal: 'sin señal: revisa el micrófono',
+    satura: 'muy fuerte: aléjate un poco',
+    baja: 'te oigo muy bajo: acércate',
+    reconecta: 'reconectando el micrófono…',
+    perdido: 'micrófono desconectado',
+    pausado: 'audio en pausa: toca la pantalla'
+  };
+  function Vigia() {
+    var mudo = 0, alto = 0, baja = 0, piso = null, ultimo = 0, dicho = null;
+    return {
+      // debia: en este momento había algo que cantar
+      muestra: function (sample, crudo, dt, debia) {
+        ultimo = performance.now();
+        if (!crudo || typeof crudo.rms !== 'number') return;
+        var r = crudo.rms;
+        // ni el micrófono más silencioso da cero: un cero sostenido es un mic
+        // apagado por hardware, sin permiso del sistema o tomado por otra app
+        mudo = r < 1e-5 ? mudo + dt : 0;
+        // 64 ms de voz con este nivel ya tienen los picos recortados
+        alto = Math.max(0, Math.min(0.35, alto + (r > 0.35 ? dt : -dt * 0.15)));
+        // piso de la pieza: baja al tiro, sube de a poco
+        piso = piso == null || r < piso ? r : piso * Math.pow(1.06, dt / 0.016 / 10);
+        // muy bajo: donde había que cantar algo sobresale del ruido de fondo,
+        // pero nunca alcanza a leerse una nota. Callado en silencio no avisa.
+        if (sample.midi != null && !sample.held) baja = 0;
+        else if (debia && r > 0.0008 && r < 0.012 && r > piso * 2.5) baja = Math.min(4, baja + dt);
+        else baja = Math.max(0, baja - dt * 0.1);
+      },
+      partir: function () { ultimo = performance.now(); },   // ya hay micrófono abierto
+      estado: function (e) { dicho = e || null; },
+      sabe: function () { return dicho != null; },   // canta-pitch.js informa y se reconecta solo
+      aviso: function () {
+        if (!ultimo) return '';
+        if (dicho === 'reconectando') return AVISOS.reconecta;
+        if (dicho === 'perdido') return AVISOS.perdido;
+        var andando = E().ctx().state === 'running';
+        if (!andando) return dicho === 'suspendido' && E().playing() ? AVISOS.pausado : '';
+        if (dicho === 'silenciado' || mudo > 2 || performance.now() - ultimo > 2500) return AVISOS.sinSenal;
+        var inf = SB.cantaPitch.info();
+        if (inf && inf.saturado != null ? inf.saturado : alto > 0.1) return AVISOS.satura;
+        return baja > 2 ? AVISOS.baja : '';
+      }
+    };
+  }
+
+  // avisa una vez si se corta el micrófono abierto ahora (para cuando
+  // canta-pitch.js no lo informa)
+  function alDesconectar(fn) {
+    var st = SB.cantaPitch.stream(), pista = st && st.getAudioTracks()[0];
+    if (!pista) return;
+    pista.addEventListener('ended', function () { if (SB.cantaPitch.stream() === st) fn(); });
+  }
+  // Canta Libre y Rango vocal usan lo mismo
+  SB.cantaMic = { Vigia: Vigia, Puntual: Puntual, alDesconectar: alDesconectar, error: errorMic };
+
+  function errorMic(e) {
+    var n = e && e.name;
+    return n === 'NotAllowedError' ? 'No tengo permiso para usar el micrófono: actívalo en los ajustes del navegador.'
+      : n === 'NotFoundError' ? 'No encontré ningún micrófono conectado.'
+      : n === 'NotReadableError' ? 'El micrófono está ocupado por otra aplicación.'
+      : 'No pude usar el micrófono: ' + (e && e.message);
+  }
+
   function setMicMode(mode, silent) {
     S.micMode = mode;
     q('#kaMicSeg').querySelectorAll('button').forEach(function (b) {
       b.setAttribute('aria-pressed', b.dataset.m === mode ? 'true' : 'false');
     });
     SB.cantaPitch.stop();
+    S.vigia = null; S.puntual = Puntual(); S.lastSampleT = 0; S.nivelMic = 0;
     if (mode === 'off') return;
+    var vigia = mode === 'mic' ? Vigia() : null;
     if (mode === 'test') {
       SB.cantaPitch.setTestMelody(function () {
         if (!E().playing()) return null;
-        var ta = E().position() - S.cfg.latency;
+        var ta = E().position() - latCancion();
         var n = noteAt(ta);
         if (!n) return null;
         return n.m + E().semis() + 0.12 * Math.sin(ta * 7);
       });
     }
     SB.cantaPitch.start(E().ctx(), mode, onPitchSample, {
-      deviceId: S.cfg.micDev, audifonos: !!S.cfg.audifonos, antiguo: !!S.cfg.antiguo
+      deviceId: S.cfg.micDev, audifonos: !!S.cfg.audifonos, antiguo: !!S.cfg.antiguo,
+      onEstado: function (e) { if (vigia) { vigia.estado(e); if (S.vigia === vigia) estadoMic(e); } }
     }).then(function () {
-      if (mode === 'mic') poblarMicrofonos();
+      if (mode === 'mic' && SB.cantaPitch.stream()) {
+        poblarMicrofonos();
+        vigia.partir(); S.vigia = vigia;   // recién ahora: mientras se pide permiso no hay nada que avisar
+        alDesconectar(function () {
+          if (vigia.sabe() || S.screen !== 'play') return;
+          setMicMode('off');
+          status('Se desconectó el micrófono. Conéctalo y vuelve a elegir «Micrófono».');
+        });
+        if (S.grabando) enchufarToma(SB.cantaPitch.stream());
+      }
       var inf = S.cfg.antiguo && mode === 'mic' ? SB.cantaPitch.info() : null;
       if (inf) status('Equipo antiguo · eco del navegador: ' + (inf.eco ? 'SÍ' : 'no') +
         ' · audio ' + inf.hz + ' Hz · mic ' + (inf.micHz || '?') + ' Hz');
     }).catch(function (e) {
       S.micMode = 'off'; setMicMode('off');
-      status('No pude usar el micrófono: ' + e.message);
+      status(errorMic(e));
     });
     if (!silent) status(mode === 'mic' ? 'Micrófono activo. Con parlantes fuertes conviene usar audífonos.' : 'Modo prueba: canto automático.');
+  }
+
+  // Cambios del micrófono que informa canta-pitch.js, que se reconecta solo. No
+  // se apaga nada: si aparece otro micrófono, él lo toma. La grabación sigue
+  // abierta (con silencio en el hueco) y se le enchufa el micrófono nuevo.
+  function estadoMic(e) {
+    if (S.screen !== 'play') return;
+    if (e === 'activo') {
+      if (S.grabando) enchufarToma(SB.cantaPitch.stream());
+      if (S.micPerdido) status('Micrófono conectado de nuevo.');
+      S.micPerdido = false;
+    } else if (e === 'perdido') {
+      S.micPerdido = true;
+      status('Se desconectó el micrófono. Conéctalo o elige «Micrófono» de nuevo.');
+    }
   }
 
   // El selector solo tiene sentido con más de una entrada, y los nombres solo
@@ -1456,7 +1577,8 @@
     takeMsg('Comparando tu voz con la original…');
     E().takeGet(id).then(function (rec) {
       if (!rec || !rec.trace) { takeMsg('Esa grabación no tiene curva de tono.'); return; }
-      var r = calibrarLatencia(S.f0, rec.trace, rec.latencia || 0);
+      // las tomas viejas no traen latCancion: a esas se les restó la latencia tal cual
+      var r = calibrarLatencia(S.f0, rec.trace, rec.latCancion != null ? rec.latCancion : (rec.latencia || 0), rec.tempo);
       if (!r) { takeMsg('No hay suficiente canto en esa toma para medir la latencia.'); return; }
       if (!r.confiable) {
         takeMsg('Medí ' + Math.round(r.latencia * 1000) + ' ms, pero no me fío: ' +
@@ -1486,8 +1608,9 @@
   // Por eso se mide la dispersión de esa diferencia: cuando el desfase es el
   // correcto, las dos curvas suben y bajan juntas y la dispersión cae al
   // mínimo. Así funciona igual para voz de hombre sobre canción de mujer.
-  function calibrarLatencia(f0, traza, latActual) {
+  function calibrarLatencia(f0, traza, latActual, tempo) {
     if (!f0 || !f0.v || !traza || traza.length < 30) return null;
+    tempo = tempo || 1;
     var dt = f0.dt, v = f0.v;
     var origEn = function (t) {
       var i = Math.round(t / dt);
@@ -1501,7 +1624,7 @@
     if (pts.length < 30) return null;
 
     var mejor = null;
-    for (var d = -0.10; d <= LAT_MAX + 0.00001; d += 0.005) {
+    for (var d = -0.10; d <= LAT_MAX * tempo + 0.00001; d += 0.005) {
       var difs = [], origs = [];
       for (var i = 0; i < pts.length; i++) {
         var ov = origEn(pts[i].t - d);
@@ -1529,7 +1652,7 @@
     var o = mejor.orig.slice().sort(function (a, b) { return a - b; });
     var varOrig = o[Math.floor(o.length * 0.9)] - o[Math.floor(o.length * 0.1)];
     return {
-      latencia: Math.max(0, Math.min(LAT_MAX, Math.round(mejor.d * 100) / 100)),
+      latencia: Math.max(0, Math.min(LAT_MAX, Math.round(mejor.d / tempo * 100) / 100)),   // a tiempo real
       dispersion: mejor.disp,
       puntos: mejor.n,
       rangoMelodia: varOrig,
@@ -1557,14 +1680,14 @@
   }
 
   function resetRunFrom(t) {
-    S.trace = [];
+    S.trace = []; S.retenidas = []; S.ultAdj = null;
     S.lineIdx = -1;
     for (var i = 0; i < S.notes.length; i++) {
       var n = S.notes[i];
       if (n.e >= t - 0.05) {
         S.score -= n.pts || 0; // devolver lo ganado: retroceder no infla el puntaje
         n.pts = 0; n.scored = false;
-        n.segs = []; n.hitT = 0; n.totT = 0; n.done = false; n.green = false; n.logrado = false;
+        n.segs = []; n.hitT = 0; n.totT = 0; n.done = false; n.green = false; n.logrado = false; n.logroT = 0;
       }
     }
     S.finPtr = 0;
@@ -1580,74 +1703,156 @@
     updateHud();
   }
 
-  // llega ~50 veces/s desde el estabilizador (mic o prueba)
+  /* ---------- el instante de cada muestra ----------
+     El tono se calcula en el hilo de audio y llega por mensajes: si la página
+     se atasca, llegan todos juntos. Ubicarlos "donde va la canción ahora"
+     amontonaba el trazo y el puntaje en un punto. Cada muestra trae su hora
+     (t, reloj del AudioContext), y con ella se sabe cuánto MÁS que lo habitual
+     se demoró. La demora habitual (mediana) no se descuenta a propósito: ya
+     viene dentro de la latencia que cada uno tiene calibrada. */
+  function Puntual() {
+    var difs = [], base = null, med = 0, cuenta = 0;
+    return function (t) {   // → segundos de demora por sobre lo habitual
+      var d = E().ctx().currentTime - t;
+      if (!(d > -0.1 && d < 10)) return 0;   // hora que no es de este reloj
+      // ~4 s de historia: un atasco de medio segundo no mueve la mediana
+      difs.push(d); if (difs.length > 256) difs.shift();
+      if (cuenta++ % 8 === 0) med = difs.slice().sort(function (a, b) { return a - b; })[difs.length >> 1];
+      base = base == null ? med : base + (med - base) * 0.05;
+      return d - base;
+    };
+  }
+
+  // Partir, saltar o cambiar la velocidad corre la canción respecto del reloj de
+  // audio. Lo que venía en camino desde antes no se puede ubicar: se descarta.
+  function notarSalto() {
+    if (!E().playing()) { S.ancla = null; return; }
+    var pos = E().position(), ahora = E().ctx().currentTime;
+    if (pos >= E().duration() - 0.01) return;   // en el tope la posición se detiene sola
+    var ancla = pos / E().tempo() - ahora;
+    if (S.ancla != null && Math.abs(ancla - S.ancla) < 0.005) return;
+    S.ancla = ancla; S.corteT = ahora; S.cortePos = pos;
+  }
+
+  // llega ~60 veces/s desde el estabilizador (mic o prueba)
   function onPitchSample(sample, crudo) {
+    var dt = S.lastSampleT ? Math.min(0.05, Math.max(0.005, sample.t - S.lastSampleT)) : 0.02;
+    S.lastSampleT = sample.t;
+    var extra = S.puntual ? S.puntual(sample.t) : 0;
     // nivel de entrada para el medidor (llega aunque la canción esté pausada)
     if (crudo && typeof crudo.rms === 'number') {
       var db = 20 * Math.log10(Math.max(crudo.rms, 1e-6));
       var entrada = Math.max(0, Math.min(1, (db + 60) / 54));    // -60 dB .. -6 dB
       S.nivelMic = Math.max(entrada, (S.nivelMic || 0) * 0.85);  // sube al tiro, baja suave
-      S.picoMic = db > -3 ? performance.now() : (S.picoMic || 0);
     }
-    if (S.screen !== 'play' || !E().playing() || S.soloEscuchar) return;
-    var dt = S.lastSampleT ? Math.min(0.05, Math.max(0.005, sample.t - S.lastSampleT)) : 0.02;
-    S.lastSampleT = sample.t;
-    var tAdj = E().position() - S.cfg.latency;
-    if (tAdj < 0) return;
-    var target = noteAt(tAdj);
+    var tocando = S.screen === 'play' && E().playing() && !S.soloEscuchar;
+    var tempo = E().tempo();
+    var tAdj = tocando ? E().position() - extra * tempo - latCancion() : -1;
+    var target = tAdj >= 0 ? noteAt(tAdj) : null;
+    if (S.vigia) S.vigia.muestra(sample, crudo, dt, !!target);
+    if (!tocando) return;
+    notarSalto();
+    S.sinMuestra = 0; S.ultAdj = tAdj;
+    // antes del corte: venía de otra parte de la canción, o es un trozo que
+    // todavía no alcanzabas a escuchar cuando partió
+    if (E().ctx().currentTime - extra < S.corteT || tAdj < 0 || tAdj < S.cortePos) return;
     var semis = E().semis();
     var shown = null, state = 0; // 0 sin voz/objetivo · 1 acierto · 2 error · 3 transición
     var N = nivel();
-    var gracia = target ? Math.min(N.trans, (target.e - target.s) * 0.35) : 0;
-    var enTransicion = target ? (tAdj - target.s) < gracia : false;
+    // en segundos reales, como dt: a otra velocidad la nota dura otra cosa
+    var durReal = target ? (target.e - target.s) / tempo : 0;
+    var gracia = Math.min(N.trans, durReal * 0.35);
+    var enTransicion = target ? (tAdj - target.s) / tempo < gracia : false;
+    // Retenida: el estabilizador repite la última nota porque no oye nada nuevo.
+    // Dentro de la nota que estabas cantando vale igual que siempre (perdona un
+    // bache o soltar un pelo antes). Pero no puede ganar la nota SIGUIENTE, que
+    // nadie cantó: ahí queda en espera, y si la voz vuelve no cuenta ni a favor ni
+    // en contra; si no vuelve, cuenta como callado.
+    var retenida = !!sample.held && sample.midi != null;
+    if (!retenida && sample.midi != null) S.notaOida = target;
+    if (sample.midi == null) S.retenidas = [];
+    else if (!retenida && S.retenidas.length) {
+      S.retenidas.forEach(function (r) { if (!r.n.done) r.n.totT = Math.max(0, r.n.totT - r.dt); });
+      S.retenidas = [];
+    }
     if (sample.midi != null) {
       shown = sample.midi;
       if (target) {
-        var goal = target.m + semis;
+        var goal = target.m + semis, hit, espera = false, devuelve = 0;
         if (S.cfg.octaveFree) {
-          // La octava mostrada es ESTABLE. Antes se recalculaba en cada
-          // muestra hacia la plataforma: al pasar de 6 semitonos de
-          // distancia el punto saltaba al otro lado y parecía «imantado»
-          // a la nota en vez de seguir la voz. Ahora solo cambia de octava
-          // si la voz lleva un rato sostenido claramente en otra.
+          // La octava mostrada es ESTABLE: si se recalcula en cada muestra, al
+          // pasar de 6 semitonos el punto salta al otro lado y parece «imantado»
+          // a la nota en vez de seguir la voz. Solo cambia si la voz lleva un
+          // rato claramente en otra; menos rato si ahí está clavada en la nota
+          // (doblaste la melodía a tu octava), y ese rato de espera se devuelve:
+          // estaba afinado. No se acepta al tiro cualquier octava porque así
+          // subir y bajar a lo loco pasaría el doble de veces por la nota.
           var ideal = 12 * Math.round((goal - sample.midi) / 12);
+          var enOtra = Math.abs(sample.midi + ideal - goal) <= N.tol;
           if (!S.wrapSet) { S.wrapOff = ideal; S.wrapSet = true; S.wrapT = 0; }
           else if (ideal !== S.wrapOff && Math.abs(sample.midi + S.wrapOff - goal) > 7.5) {
             S.wrapT = (S.wrapT || 0) + dt;
-            if (S.wrapT >= 0.4) { S.wrapOff = ideal; S.wrapT = 0; }
-          } else S.wrapT = 0;
+            if (!enOtra) S.wrapOk = 0;
+            else if (S.wrapOn !== target) { S.wrapOk = dt; S.wrapEv = 0; }
+            else S.wrapOk = (S.wrapOk || 0) + dt;
+            S.wrapOn = target;
+            if (enOtra && !enTransicion) S.wrapEv = (S.wrapEv || 0) + dt;
+            if (S.wrapT >= 0.4 || S.wrapOk >= OCTAVA_YA) {
+              if (enOtra) devuelve = Math.max(0, (S.wrapEv || 0) - dt);
+              S.wrapOff = ideal; S.wrapT = 0; S.wrapOk = 0; S.wrapEv = 0;
+            } else espera = enOtra;
+          } else { S.wrapT = 0; S.wrapOk = 0; S.wrapEv = 0; }
           shown = sample.midi + S.wrapOff;
         }
-        var hit = Math.abs(shown - goal) <= N.tol;
-        state = enTransicion ? 3 : (hit ? 1 : 2);
+        hit = Math.abs(shown - goal) <= N.tol;
+        state = enTransicion || espera ? 3 : (hit ? 1 : 2);
         if (!enTransicion) {          // el ataque no se evalúa
           target.totT += dt;
-          if (hit) target.hitT += dt;
-          // recreativo: sostener el tono un rato ya gana la plataforma entera
-          if (N.logro && !target.logrado &&
-              target.hitT >= Math.min(N.logro, 0.5 * (target.e - target.s - gracia))) {
-            target.logrado = true;
+          if (retenida && S.notaOida !== target) S.retenidas.push({ n: target, dt: dt });
+          else {
+            if (hit) target.hitT += dt + devuelve;
+            // recreativo: sostener el tono un rato ya gana la plataforma entera.
+            // Lo desafinado descuenta: si no, pasar muchas veces por la nota
+            // (hablar, subir y bajar) sumaba de a poquito hasta ganarla.
+            target.logroT = Math.max(0, (target.logroT || 0) + (hit ? dt + devuelve : (espera ? 0 : -dt)));
+            if (N.logro && !target.logrado &&
+                target.logroT >= Math.min(N.logro, 0.5 * (durReal - gracia))) {
+              target.logrado = true;
+            }
           }
         }
-        var segs = target.segs, last = segs[segs.length - 1];
-        if (last && last.hit === hit && last.trans === enTransicion && tAdj - last.t1 < 0.08) last.t1 = tAdj;
-        else segs.push({ t0: tAdj, t1: tAdj + 0.001, hit: hit, trans: enTransicion });
+        if (!espera && !(retenida && S.notaOida !== target)) {
+          var segs = target.segs, last = segs[segs.length - 1];
+          if (last && last.hit === hit && last.trans === enTransicion && tAdj - last.t1 < 0.12 * tempo) last.t1 = Math.max(last.t1, tAdj);
+          else segs.push({ t0: tAdj, t1: tAdj + 0.001, hit: hit, trans: enTransicion });
+        }
       } else if (S.cfg.octaveFree) {
         shown = sample.midi + S.wrapOff; // mantener la octava mostrada entre notas
       }
     } else if (target && !enTransicion) {
       target.totT += dt; // había que cantar y no se detectó voz
     }
+    // la cola retenida se borra si la voz no volvió: no era canto
+    if (sample.midi == null) while (S.trace.length && S.trace[S.trace.length - 1].ret) S.trace.pop();
     if (shown != null) {
-      S.trace.push({ t: tAdj, m: shown, st: state });
-      if (S.trace.length > 400) S.trace.splice(0, S.trace.length - 400);
+      S.trace.push({ t: tAdj, m: shown, st: state, ret: retenida });
+      if (S.trace.length > 500) S.trace.splice(0, S.trace.length - 500);
       // La traza de dibujo es una ventana corta. Para poder comparar tu voz
       // con la original y medir la latencia hace falta la sesión entera.
-      if (S.grabando) {
+      if (S.grabando && !retenida) {
         S.tomaTrace.push({ t: Math.round(tAdj * 1000) / 1000, m: Math.round(shown * 100) / 100 });
         if (S.tomaTrace.length > 30000) S.grabando = false; // ~8 min, tope de seguridad
       }
     }
+  }
+
+  // Cierra las notas solo hasta donde ya llegaron muestras: tras un atasco el
+  // dibujo corre antes que los mensajes en cola, y cerraba notas sin haberlas
+  // evaluado. Si pasan 15 cuadros sin muestras, el mic no está: manda el reloj.
+  function cerrarNotas(tAdj) {
+    S.sinMuestra = (S.sinMuestra || 0) + 1;
+    if (S.micMode !== 'off' && E().playing() && S.ultAdj != null && S.sinMuestra < 15) tAdj = Math.min(tAdj, S.ultAdj);
+    finalizeUpTo(tAdj);
   }
 
   function finalizeUpTo(tAdj) {
@@ -2113,7 +2318,7 @@
   // por el microfono: ambos retrasos son la latencia. Corriendo el carril por la
   // latencia, la linea es lo que oyes y el punto de tu voz cae SOBRE ella; si la
   // latencia esta bien, cantar con la musica deja tu traza encima de las plataformas.
-  function tVista() { return E().position() - S.cfg.latency; }
+  function tVista() { return E().position() - latCancion(); }
 
   function geo() {
     var cv = S.els.canvas;
@@ -2253,7 +2458,7 @@
     ordenarNotas();
     S.sel = nuevas.slice(); S.selNota = nuevas[nuevas.length - 1];
     guardarNotas();
-    resetRunFrom(E().position() - S.cfg.latency);
+    resetRunFrom(E().position() - latCancion());
     selBotones();
     edMsg('Pegué ' + nuevas.length + ' plataforma' + (nuevas.length === 1 ? '' : 's') +
           ' en el cabezal · quedaron elegidas: arrástralas para ubicarlas');
@@ -2394,7 +2599,7 @@
     }
     else if (A.tipo === 'grupo' && !A.movio && A.soloEsta) selSolo(A.soloEsta);
     else { ordenarNotas(); guardarNotas(); }
-    resetRunFrom(E().position() - S.cfg.latency);
+    resetRunFrom(E().position() - latCancion());
     edMsg(selMsg());
     try { S.els.canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
     SB.canta.redibujar();
@@ -2421,7 +2626,7 @@
     selSolo(null);
     q('#kaEdUndo').disabled = !S.edPila.length;
     ordenarNotas(); guardarNotas();
-    resetRunFrom(E().position() - S.cfg.latency);
+    resetRunFrom(E().position() - latCancion());
     edMsg(S.notes.length + ' plataformas');
     SB.canta.redibujar();
   }
@@ -2468,12 +2673,13 @@
   // cuando se canta: se coordina sola con la música, sin centrar frases. Si
   // dos palabras quedan encimadas, la segunda se corre lo justo para leerse.
   // Barritas de nivel del micrófono (arriba a la izquierda). Verdes cuando
-  // llega voz; la última se pone roja si la señal satura (sobre -3 dB).
+  // llega voz; la última se pone roja si la señal satura. Al lado, en una línea,
+  // el aviso de captación si hay algo que arreglar (ver Vigia).
   function dibujarNivel(g, C) {
     var n = 8, w = 5, h = 14, x0 = 34, y0 = verAcordes() ? 38 : 8;   // bajo la banda de acordes
     var lvl = S.nivelMic || 0;
     S.nivelMic = lvl * 0.97;                       // si dejan de llegar datos, cae
-    var satura = performance.now() - (S.picoMic || 0) < 600;
+    var aviso = S.vigia ? S.vigia.aviso() : '', satura = aviso === AVISOS.satura;
     for (var i = 0; i < n; i++) {
       var encendida = lvl * n > i + 0.3;
       g.fillStyle = !encendida ? C.line : (i === n - 1 && satura ? C.bad : C.good);
@@ -2481,6 +2687,14 @@
     }
     g.fillStyle = C.faint; g.font = '10px ui-monospace,Consolas,monospace';
     g.fillText('mic', 8, y0 + h - 2);
+    if (aviso) {
+      g.font = '12px "Helvetica Neue",Helvetica,Arial,system-ui,sans-serif';
+      var xa = x0 + n * (w + 2) + 6;
+      g.globalAlpha = 0.85; g.fillStyle = C.bg;      // que se lea aunque pase una plataforma por detrás
+      g.fillRect(xa - 3, y0 - 2, g.measureText(aviso).width + 6, h + 4);
+      g.globalAlpha = 1; g.fillStyle = C.ink;
+      g.fillText(aviso, xa, y0 + h - 3);
+    }
   }
 
   // Golpes de la musica (la percusion), justo sobre la letra: una rayita por
@@ -2541,6 +2755,24 @@
     g.globalAlpha = 1;
   }
 
+  // Altura del trazo en el punto i, promediada con sus vecinos a AMBOS lados
+  // (±90 ms: un ciclo de vibrato). La voz tiembla aunque la nota esté firme y
+  // sin esto el trazo se lee como un serrucho. Al ser simétrico no lo atrasa
+  // respecto de las barras; cerca de la punta la ventana se achica. Es solo
+  // para mirar: el puntaje usa el tono tal cual.
+  function alisado(T, i, fin, tempo) {
+    var p = T[i], v = Math.min(0.09 * tempo, T[fin - 1].t - p.t), sum = p.m, n = 1;
+    var izq = true, der = true;
+    for (var k = 1; k < 16 && (izq || der); k++) {
+      var a = T[i - k], b = i + k < fin ? T[i + k] : null;
+      // un cambio de nota o de octava no se promedia: corta la ventana
+      if (izq && a && p.t - a.t <= v && Math.abs(a.m - T[i - k + 1].m) < 1 && Math.abs(a.m - p.m) < 1.6) { sum += a.m; n++; } else izq = false;
+      if (der && b && b.t - p.t <= v && Math.abs(b.m - T[i + k - 1].m) < 1 && Math.abs(b.m - p.m) < 1.6) { sum += b.m; n++; } else der = false;
+      if (!izq || !der) break;   // siempre pares: si falta un lado, el promedio se cargaría al otro
+    }
+    return sum / n;
+  }
+
   function draw() {
     var cv = S.els.canvas, dpr = window.devicePixelRatio || 1;
     var W = cv.clientWidth, H = cv.clientHeight;
@@ -2554,9 +2786,10 @@
 
     var C = S.colors, tempo = E().tempo(), semis = E().semis();
     var now = E().position();
-    var tAdj = now - S.cfg.latency;
+    var tAdj = now - latCancion();
     var vista = tAdj;                 // la linea vertical: lo que escuchas (ver tVista)
-    finalizeUpTo(tAdj);
+    notarSalto();
+    cerrarNotas(tAdj);
     vigilarTramos();
 
     // rango vertical según la melodía transpuesta (congelado mientras se edita)
@@ -2698,33 +2931,39 @@
 
     // traza de la voz del usuario
     if (S.trace.length) {
-      g.lineWidth = 2;
-      var prev = null;
-      for (i = 0; i < S.trace.length; i++) {
-        var p = S.trace[i];
+      g.lineWidth = 2; g.lineJoin = 'round'; g.lineCap = 'round';
+      var T = S.trace, prev = null, ult = null;
+      // la cola retenida no se dibuja hasta que la voz vuelva (ahí la une): si
+      // dejaste de cantar, el trazo termina donde terminaste
+      var fin = T.length;
+      while (fin && T[fin - 1].ret) fin--;
+      for (i = 0; i < T.length; i++) {
+        var p = T[i];
         if (p.t < t0Vis) continue;
         if (p.t > tAdj + 0.02) break;
-        var px = xOf(p.t), py = yOf(Math.max(loM, Math.min(hiM, p.m)));
+        ult = p;
+        if (i >= fin) continue;
+        var px = xOf(p.t), py = yOf(Math.max(loM, Math.min(hiM, alisado(T, i, fin, tempo))));
         var col = p.st === 1 ? C.good : (p.st === 2 ? C.bad : (p.st === 3 ? C.faint : C.mut));
         // solo conectar puntos cercanos en tiempo Y en altura (línea armónica,
         // sin espigas verticales cuando el detector salta)
-        if (prev && p.t - prev.t < 0.1 && Math.abs(p.m - prev.m) < 3) {
+        if (prev && p.t - prev.t < 0.12 * tempo && Math.abs(p.m - prev.m) < 3) {
           g.strokeStyle = col;
           g.beginPath(); g.moveTo(prev.x, prev.y); g.lineTo(px, py); g.stroke();
         }
         prev = { t: p.t, x: px, y: py, m: p.m };
       }
       // cometa en el punto actual
-      if (prev && tAdj - prev.t < 0.25) {
+      if (ult && tAdj - ult.t < 0.25 * tempo) {
+        var ux = xOf(ult.t), uy = yOf(Math.max(loM, Math.min(hiM, ult.m)));
+        if (prev && prev.t === ult.t) uy = prev.y;
         g.fillStyle = C.ink;
-        g.beginPath(); g.arc(prev.x, prev.y, 5, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(ux, uy, 5, 0, Math.PI * 2); g.fill();
         g.strokeStyle = C.bg; g.lineWidth = 1.5;
-        g.beginPath(); g.arc(prev.x, prev.y, 5, 0, Math.PI * 2); g.stroke();
+        g.beginPath(); g.arc(ux, uy, 5, 0, Math.PI * 2); g.stroke();
       }
+      g.lineJoin = 'miter'; g.lineCap = 'butt';
     }
-
-    // medidor de entrada del micrófono: confirma que está llegando señal
-    if (S.micMode === 'mic') dibujarNivel(g, C);
 
     // letra: corre por el carril igual que las plataformas (ver dibujarLetra)
     dibujarLetra(g, W, H, vista, xOf, t0Vis, t1Vis, C);
@@ -2734,6 +2973,10 @@
     // cabezal
     g.strokeStyle = C.mut; g.lineWidth = 1;
     g.beginPath(); g.moveTo(phX, 0); g.lineTo(phX, H); g.stroke();
+
+    // medidor de entrada del micrófono: confirma que está llegando señal. Va
+    // encima del cabezal, que en el teléfono cruza el aviso
+    if (S.micMode === 'mic') dibujarNivel(g, C);
 
     // transporte
     var dur = E().duration() || 1;
