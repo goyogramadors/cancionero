@@ -1359,7 +1359,8 @@
       });
     }
     SB.cantaPitch.start(E().ctx(), mode, onPitchSample, {
-      deviceId: S.cfg.micDev, audifonos: !!S.cfg.audifonos, antiguo: !!S.cfg.antiguo
+      deviceId: S.cfg.micDev, audifonos: !!S.cfg.audifonos, antiguo: !!S.cfg.antiguo,
+      referencia: E().salidaReferencia && mode === 'mic' ? E().salidaReferencia() : null
     }).then(function () {
       if (mode === 'mic') poblarMicrofonos();
       var inf = S.cfg.antiguo && mode === 'mic' ? SB.cantaPitch.info() : null;

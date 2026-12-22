@@ -710,6 +710,18 @@
     St.gains.mine.connect(cadenaVoz(c));   // tu voz pasa por los filtros de estudio
   }
 
+  // Lo mismo que sale por el parlante, en un solo canal y sin sonar: es la pista
+  // que usa el detector para no confundir a la app con tu voz (canta-pitch.js).
+  function salidaReferencia() {
+    ensureGains();
+    if (!St.referencia) {
+      var r = St.referencia = ctx().createGain();
+      r.channelCount = 1; r.channelCountMode = 'explicit';
+      [St.gains.vocals, St.gains.music, St.fxNodes.aire, St.fxNodes.mojado].forEach(function (n) { n.connect(r); });
+    }
+    return St.referencia;
+  }
+
   // Cadena tipica de voz de estudio, solo para TU grabacion (la cancion no pasa
   // por aqui): corte de graves -> compresion -> brillo -> reverb.
   //   corte de graves (fijo, 90 Hz): saca retumbe y golpes del microfono
@@ -907,6 +919,7 @@
 
   SB.cantaEngine = {
     ctx: ctx,
+    salidaReferencia: salidaReferencia,
     // paquetes
     fetchServerList: fetchServerList,
     savedList: function () {

@@ -34,6 +34,7 @@
     opts: null, onEstado: null, estado: null, info: null,
     abriendo: false, negado: false, intentos: [], espera: null, oyendo: false,
     oido: null, onda32: null, tOnda: 0, sat: [], tSat: -9, ceros: 0,
+    ref: null, crudo: null, crudoNode: null,   // para restar lo que suena por el parlante
     toma: 0,            // número de conexión: descarta cuadros de una anterior
     testFn: null
     // el estado del estabilizador lo arma resetStab()
@@ -477,7 +478,9 @@
     if (St.espera) { clearTimeout(St.espera); St.espera = null; }
     // sin este aviso el worklet seguiría vivo en el hilo de audio
     if (St.node && St.node.port) { try { St.node.port.postMessage({ cmd: 'fin' }); } catch (e) {} }
-    ['node', 'srcNode', 'oido', 'sink'].forEach(function (k) {
+    if (St.ref) { try { St.ref.disconnect(St.node); } catch (e) {} St.ref = null; }
+    if (St.crudo) { cerrar(St.crudo); St.crudo = null; }
+    ['node', 'srcNode', 'crudoNode', 'oido', 'sink'].forEach(function (k) {
       if (St[k]) { try { St[k].disconnect(); } catch (e) {} St[k] = null; }
     });
     if (St.stream) { St.stream.getTracks().forEach(function (t) { t.stop(); }); St.stream = null; }
@@ -531,7 +534,7 @@
       try {
         await ctx.audioWorklet.addModule(window.SB_CANTA_WORKLET_URL || 'tools/canta/canta-pitch-worklet.js');
         if (seq !== St.startSeq || toma !== St.toma) return false; // nos detuvieron: stop() ya soltó todo
-        node = new AudioWorkletNode(ctx, 'canta-pitch');
+        node = new AudioWorkletNode(ctx, 'canta-pitch', { numberOfInputs: 3 });
         node.port.onmessage = function (e) { if (toma === St.toma) recibir(e.data); };
       } catch (e) { node = null; /* cae al respaldo */ }
       if (seq !== St.startSeq || toma !== St.toma) return false;
@@ -558,8 +561,34 @@
     }
     St.node = node;
     St.srcNode.connect(node);
+    // lo que suena, para descontarlo del micrófono. Con audífonos no hay nada
+    // que descontar, y el respaldo sin worklet tiene una sola entrada
+    if (opts.referencia && !opts.audifonos && node.numberOfInputs > 1) {
+      opts.referencia.connect(node, 0, 1);
+      St.ref = opts.referencia;
+      if (cfg.echoCancellation) sumarCrudo(node, cfg.deviceId, toma);
+    }
     node.connect(St.sink);
     return true;
+  }
+
+  // La cancelación de eco del navegador muerde la voz cuando cantas encima de la
+  // música. Como el detector sabe restar lo que suena, se le da además el mismo
+  // micrófono SIN procesar; la grabación sigue con el de siempre. Es un extra: si
+  // algo falla, el detector sigue con lo que tenía. Solo en Chrome y parientes: en
+  // Safari una segunda captura puede apagar la primera o volver a pedir permiso.
+  async function sumarCrudo(node, id, toma) {
+    if (!navigator.userAgentData) return;
+    var audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+    if (id) audio.deviceId = { exact: id };
+    var s = null;
+    try {
+      s = await navigator.mediaDevices.getUserMedia({ audio: audio });
+      if (toma !== St.toma || s.getAudioTracks()[0].getSettings().echoCancellation !== false) { cerrar(s); return; }
+      St.crudoNode = St.ctx.createMediaStreamSource(s);
+      St.crudoNode.connect(node, 0, 2);
+      St.crudo = s;
+    } catch (e) { if (s) cerrar(s); }
   }
 
   // Abrir de nuevo tras un corte. Con intentos contados: en Safari cada
@@ -608,7 +637,8 @@
     },
 
     // mode: 'mic' | 'test'. onSample(estable, crudo) — estable = {t, midi|null}
-    // opts: {deviceId, audifonos, antiguo, onEstado(estado)} — con audífonos se
+    // opts: {deviceId, audifonos, antiguo, referencia, onEstado(estado)} — referencia
+    // es un AudioNode con lo que suena por el parlante; con audífonos se
     // apaga la cancelación de eco; los estados están descritos en ponerEstado()
     async start(audioCtx, mode, onSample, opts) {
       this.stop();
