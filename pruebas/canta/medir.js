@@ -2,7 +2,7 @@
 /* ============================================================
    Banco de pruebas de la captación de voz de Canta.
 
-     node pruebas/canta/medir.js [--base <dir con canta-pitch*.js>] [--json salida.json] [--solo texto] [--otras] [--respaldo]
+     node pruebas/canta/medir.js [--base <dir con canta-pitch*.js>] [--json salida.json] [--solo texto] [--otras] [--eco [--aec3 python]] [--respaldo]
 
    Corre el código REAL (el AudioWorklet y el estabilizador de
    canta-pitch.js) fuera del navegador, sobre voces con tono conocido:
@@ -20,6 +20,9 @@
      tiembla  movimiento cuadro a cuadro del trazo en centésimas (p90)
      atraso   ms entre que cantas y que el tono aparece (el que mejor calza)
      CPU      ms de cálculo por segundo de audio
+   --eco: solo parlante, con más variantes (retardo, distorsión, estéreo, audífonos).
+     Con --aec3 <python> suma los casos que pasan por la cancelación de eco de Chrome:
+     'navegador' = el detector recibe solo eso; '+crudo' = además el micrófono sin procesar.
    --respaldo mide el camino sin AudioWorklet (ScriptProcessor de 2048).
    No se publica en la app ni va al service worker.
    ============================================================ */
@@ -31,6 +34,7 @@ const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? proces
 const RAIZ = path.join(__dirname, '..', '..');
 const BASE = path.resolve(arg('--base', path.join(RAIZ, 'app/tools/canta')));
 const SOLO = arg('--solo', '');
+const AEC3 = arg('--aec3', '');
 const RESPALDO = process.argv.includes('--respaldo');
 const MEDIA = path.join(RAIZ, 'app/canta-media');
 
@@ -44,7 +48,7 @@ function azar(semilla) {
 /* ---------- código real ---------- */
 // El worklet recibe bloques de 128. 'ref' es opcional (segunda entrada: lo que
 // la app está tocando), por si el worklet la sabe usar.
-function correrWorklet(x, sr, ref) {
+function correrWorklet(x, sr, ref, crudo) {
   if (RESPALDO) return correrRespaldo(x, sr);
   const salida = [];
   const mundo = {
@@ -59,7 +63,7 @@ function correrWorklet(x, sr, ref) {
   for (let i = 0; i + 128 <= x.length; i += 128) {
     mundo.currentFrame = i; mundo.currentTime = i / sr;
     const ins = [[x.subarray(i, i + 128)]];
-    ins.push(ref ? [ref.subarray(i, i + 128)] : []);
+    ins.push(ref ? [ref.subarray(i, i + 128)] : [], crudo ? [crudo.subarray(i, i + 128)] : []);
     p.process(ins, [[new Float32Array(128)]], {});
   }
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
@@ -90,7 +94,7 @@ function cantar(sr, notas, o) {
   const R = azar(o.semilla);
   const dur = notas.reduce((a, n) => a + n.d + (n.sil || 0), 0) + 0.8;
   const N = Math.floor(dur * sr), x = new Float32Array(N), f0 = new Float32Array(N);
-  let t0 = 0.4, fase = R.u(), previa = null, deriva = 0;
+  let t0 = o.t0 == null ? 0.4 : o.t0, fase = R.u(), previa = null, deriva = 0;
   for (const n of notas) {
     const a = Math.floor(t0 * sr), b = Math.min(N, Math.floor((t0 + n.d) * sr));
     for (let i = a; i < b; i++) {
@@ -145,8 +149,8 @@ function sala(x, sr, seg, retardo, semilla, directo) {
 }
 
 /* ---------- voces reales ---------- */
-function decodificar(archivo, sr, desde, dur) {
-  const b = execFileSync('ffmpeg', ['-v', 'error', '-ss', String(desde), '-t', String(dur), '-i', archivo, '-ac', '1', '-ar', String(sr), '-f', 'f32le', '-'], { maxBuffer: 1 << 28 });
+function decodificar(archivo, sr, desde, dur, canales) {
+  const b = execFileSync('ffmpeg', ['-v', 'error', '-ss', String(desde), '-t', String(dur), '-i', archivo, '-ac', String(canales || 1), '-ar', String(sr), '-f', 'f32le', '-'], { maxBuffer: 1 << 28 });
   return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length - b.length % 4));
 }
 function real(id, desde, dur, sr) {
@@ -168,9 +172,73 @@ function conParlante(v, rel, retardo) {         // la app suena por parlante y e
   return Object.assign(sumar(v, sala(n, v.sr, 0.25, retardo, 5, true), rel), { tocando: n });
 }
 
+/* ---------- parlante de verdad (--eco) ----------
+   Suena lo mismo que en la app (voz guía a 0,6 + música) y canta otra persona:
+   una voz sintética que sigue las notas de la canción con su propio pulso, o la
+   misma pista deformada en tiempo y tono ("otra toma"). Nunca la guía tal cual:
+   sería idéntica a la referencia, y eso no pasa con nadie de carne y hueso. */
+function karaoke(id, desde, o) {
+  o = Object.assign({ rel: 3, retardo: 0.18, corre: 0, quien: 'sint' }, o);
+  const sr = 48000, dur = 45, r = real(id, desde, dur, sr), N = r.x.length, R = azar(31);
+  const mus = decodificar(path.join(r.dir, r.j.files.music), sr, desde, dur), toca = new Float32Array(N);
+  for (let i = 0; i < N; i++) toca[i] = 0.6 * r.x[i] + (mus[i] || 0);
+  let v;
+  if (o.quien === 'toma') {                     // atraso que va y viene: hasta ±30 centésimas de desafinación
+    const D = t => 0.09 + 0.009 * Math.sin(2 * Math.PI * 0.31 * t) + 0.02 * Math.sin(2 * Math.PI * 0.07 * t), x = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const p = i - D(i / sr) * sr, k = Math.floor(p); if (k >= 0) x[i] = r.x[k] + (r.x[k + 1] - r.x[k]) * (p - k); }
+    v = { x, sr, ref: t => r.ref(t - D(t)) };
+  } else {
+    const ns = r.j.notes.filter(n => n.s >= desde + 0.5 && n.e < desde + dur - 1), notas = []; let fin = 0, t0 = 0;
+    ns.forEach((n, i) => {
+      const s = Math.max(fin, n.s - desde + 0.04 * R.n()), e = Math.max(s + 0.08, n.e - desde + 0.03 * R.n());
+      if (i) notas[i - 1].sil = s - fin; else t0 = s;
+      notas.push({ m: n.m + o.corre + 0.15 * R.n(), d: e - s }); fin = e;
+    });
+    const c = cantar(sr, notas, { t0, semilla: 77 }); const x = new Float32Array(N); x.set(c.x.subarray(0, N));
+    v = { x, sr, ref: c.ref };
+  }
+  let par = toca;                               // lo que de verdad sale por el parlante
+  if (o.distorsion) { par = new Float32Array(N); for (let i = 0; i < N; i++) { const z = toca[i] * 3; par[i] = Math.tanh(z + 0.25 * z * z) / 3; } }
+  if (o.deriva) { const y = new Float32Array(N); for (let i = 0; i < N; i++) { const p = i * (1 - o.deriva), k = Math.floor(p); y[i] = par[k] + ((par[k + 1] || 0) - par[k]) * (p - k); } par = y; }
+  let eco = sala(par, sr, 0.25, o.retardo, 5, true);
+  if (o.estereo) {                              // cada parlante por su camino; la referencia es la mezcla
+    const lr = decodificar(path.join(r.dir, r.j.files.music), sr, desde, dur, 2), L = new Float32Array(N), D = new Float32Array(N);
+    for (let i = 0; i < N; i++) { L[i] = 0.3 * r.x[i] + 0.5 * (lr[2 * i] || 0); D[i] = 0.3 * r.x[i] + 0.5 * (lr[2 * i + 1] || 0); }
+    eco = sala(L, sr, 0.25, o.retardo, 5, true); const d = sala(D, sr, 0.25, o.retardo + 0.0006, 21, true);
+    for (let i = 0; i < N; i++) eco[i] += d[i];
+  }
+  if (o.salto) { const b = sala(par, sr, 0.25, o.retardo + o.salto, 8, true); eco.set(b.subarray(N >> 1), N >> 1); }
+  let e = 0; for (let i = 0; i < N; i++) e += eco[i] * eco[i];
+  const g = o.sinEco ? 0 : rmsVoz(v) * Math.pow(10, -o.rel / 20) / Math.sqrt(e / N), voz = v.x, x = new Float32Array(N), RR = azar(4);
+  if (o.callado) { voz.fill(0); v.ref = () => 0; }
+  for (let i = 0; i < N; i++) { eco[i] *= g; x[i] = voz[i] + eco[i] + 0.0004 * RR.n(); }
+  return Object.assign(v, { x: o.navegador ? aec3(x, toca) : x, tocando: toca, crudo: o.navegador === 2 ? x : null });
+}
+// La cancelación de eco del navegador, la verdadera: el AEC3 de WebRTC que trae
+// Chrome, vía el paquete 'livekit' de Python (pip install livekit numpy en un venv).
+function aec3(mic, toca) {
+  const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'canta-aec3-')), f = n => path.join(d, n);
+  try {
+    for (const [n, x] of [['m', mic], ['r', toca]]) fs.writeFileSync(f(n), Buffer.from(x.buffer));
+    execFileSync(AEC3, ['-c', `
+import sys, numpy as np
+from livekit import rtc
+a = rtc.apm.AudioProcessingModule(echo_cancellation=True, noise_suppression=False, high_pass_filter=True, auto_gain_control=False)
+m, r = np.fromfile(sys.argv[1], 'f4'), np.fromfile(sys.argv[2], 'f4'); o = np.zeros_like(m)
+q = lambda z: bytearray(np.clip(z * 32767, -32767, 32767).astype('i2').tobytes())
+for i in range(0, len(m) - 479, 480):
+    a.process_reverse_stream(rtc.AudioFrame(q(r[i:i+480]), 48000, 1, 480))
+    a.set_stream_delay_ms(180)
+    g = rtc.AudioFrame(q(m[i:i+480]), 48000, 1, 480); a.process_stream(g)
+    o[i:i+480] = np.frombuffer(g.data, 'i2') / 32767
+o.tofile(sys.argv[3])`, f('m'), f('r'), f('o')]);
+    const b = fs.readFileSync(f('o')); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+}
+
 /* ---------- medición ---------- */
 function medir(v) {
-  const { cuadros, cpu } = correrWorklet(v.x, v.sr, v.tocando);
+  const { cuadros, cpu } = correrWorklet(v.x, v.sr, v.tocando, v.crudo);
   const est = estabilizar(cuadros);
   const cent = (m, f) => 100 * (m - (69 + 12 * Math.log2(f / 440)));
   // atraso: contra el momento en que el dato LLEGA, no contra su marca de tiempo
@@ -202,7 +270,17 @@ const REALES = (OTRAS
   ? [['continentales', 40], ['turista', 60], ['suspicious-minds', 60], ['rie-chinito', 60], ['algo-contigo', 60], ['blues-a-dos', 50]]
   : [['como-fue', 40], ['alfonsina-y-el-mar', 60], ['i-will-survive', 40], ['al-lado-del-camino', 60], ['toy-story', 25], ['la-despedida', 50]])
   .map(([p, d]) => [buscar(p), d]).filter(x => x[0]);
-const casos = [
+const ECO = process.argv.includes('--eco');
+const casos = ECO ? REALES.slice(0, 2).reduce((a, [id, d]) => a.concat([
+  ['unísono', {}], ['tercera abajo', { corre: -4 }], ['otra toma', { quien: 'toma' }], ['otra toma, parlante bajo', { quien: 'toma', rel: 12 }],
+  ['parlante más fuerte que tú', { rel: -3 }], ['parlante mucho más fuerte', { corre: -4, rel: -9 }], ['tercera abajo, retardo salta', { corre: -4, salto: 0.05 }], ['tercera abajo, distorsión', { corre: -4, distorsion: true }],
+  ['tercera abajo, relojes 100 ppm', { corre: -4, deriva: 1e-4 }],
+  ['tercera abajo, estéreo', { corre: -4, estereo: true }],
+  ['navegador: tercera abajo', { corre: -4, navegador: 1 }], ['navegador: otra toma', { quien: 'toma', navegador: 1 }], ['navegador: tú más bajo', { corre: -4, rel: -3, navegador: 1 }],
+  ['+crudo: tercera abajo', { corre: -4, navegador: 2 }], ['+crudo: otra toma', { quien: 'toma', navegador: 2 }], ['+crudo: tú más bajo', { corre: -4, rel: -3, navegador: 2 }],
+  ['audífonos: unísono', { sinEco: true }], ['audífonos: otra toma', { quien: 'toma', sinEco: true }],
+  ['callado', { callado: true }], ['callado, distorsión', { callado: true, distorsion: true }], ['navegador: callado', { callado: true, navegador: 1 }], ['+crudo: callado', { callado: true, navegador: 2 }]
+].filter(c => AEC3 || !c[1].navegador).map(([n, o]) => [id.slice(0, 4) + ' ' + n, () => karaoke(id, d, o)])), []) : [
   ['limpia 48k', () => cantar(48000, escala(57))],
   ['limpia 44.1k', () => cantar(44100, escala(57))],
   ['nota larga con vibrato', () => cantar(48000, [{ m: 60, d: 5, sil: 0.3 }, { m: 55, d: 5 }], { vib: 0.5 })],
@@ -232,7 +310,7 @@ if (!process.env.CANTA_UNO) {                   // cada caso en su proceso, vari
   const { spawn } = require('child_process'), os = require('os');
   const cola = casos.map(c => c[0]).filter(n => n.includes(SOLO)), listos = {};
   const uno = async () => { let n; while ((n = cola.shift())) await new Promise(r => {
-    const h = spawn(process.execPath, [__filename, '--base', BASE].concat(OTRAS ? ['--otras'] : [], RESPALDO ? ['--respaldo'] : []), { env: Object.assign({}, process.env, { CANTA_UNO: n }), stdio: ['ignore', 'pipe', 'inherit'] });
+    const h = spawn(process.execPath, [__filename, '--base', BASE].concat(OTRAS ? ['--otras'] : [], ECO ? ['--eco'] : [], RESPALDO ? ['--respaldo'] : [], AEC3 ? ['--aec3', AEC3] : []), { env: Object.assign({}, process.env, { CANTA_UNO: n }), stdio: ['ignore', 'pipe', 'inherit'] });
     let s = ''; h.stdout.on('data', d => s += d); h.on('close', () => { try { listos[n] = JSON.parse(s, (k, z) => z === null ? NaN : z); } catch (e) { console.error('falló: ' + n); process.exitCode = 1; } r(); }); }); };
   Promise.all(Array.from({ length: Math.max(1, Math.min(4, os.cpus().length)) }, uno)).then(() => {
     for (const [n] of casos) if (listos[n]) fila(n, res[n] = listos[n]);

@@ -67,7 +67,7 @@
   /* ---------------- configuración ---------------- */
   function loadCfg() {
     var d = { fx: { comp: 0.5, brillo: 0.4, reverb: 0.25 }, volV: 0.6, volM: 1.0, volMine: 1.0, latency: 0.1, octaveFree: true, latin: true,
-              micDev: null, audifonos: false, antiguo: false, grabar: true, nivel: 'recreativo' };
+              micDev: null, audifonos: false, filtro: true, antiguo: false, grabar: true, nivel: 'recreativo' };
     try { Object.assign(d, JSON.parse(localStorage.getItem(CFGKEY) || '{}')); } catch (e) {}
     return d;
   }
@@ -790,6 +790,7 @@
       '<div class="ctl" id="kaMicDevWrap" hidden><span class="ctl-label" title="Si tienes una interfaz de audio conectada, elígela aquí. El navegador usa el micrófono del sistema salvo que le indiques otro">Entrada</span>' +
       '<select id="kaMicDev"></select></div>' +
       '<label class="check" title="Con audífonos se apaga la cancelación de eco del navegador, que atenúa el micrófono cada vez que suena la música y corta tu voz a pedazos"><input type="checkbox" id="kaAudif"> Audífonos</label>' +
+      '<label class="check" title="Descuenta del micrófono lo que la app está tocando, para que con parlantes siga tu voz y no la canción. Apágalo si el micrófono se corta o la música cambia de volumen al encenderlo"><input type="checkbox" id="kaFiltro"> Filtrar parlante</label>' +
       '<label class="check" title="Para iPhone 6 y otros equipos antiguos: apaga la cancelación de eco del navegador (que en iOS deja la reproducción saturada) y usa un análisis de micrófono más liviano. Si tu equipo es moderno déjalo desmarcado"><input type="checkbox" id="kaAntiguo"> Equipo antiguo</label>' +
       '<label class="check" title="Guarda lo que cantas para poder escucharte después y compararte con el original. Las grabaciones quedan solo en este dispositivo"><input type="checkbox" id="kaGrabar"> Grabar mi voz</label>' +
       '<div class="ctl"><span class="ctl-label" title="Recreativo: sostener el tono un momento gana la plataforma entera. Avanzado: tramos verdes y rojos, con más margen. Estricto: tramos verdes y rojos, afinación justa">Nivel</span><div class="seg" id="kaNivelSeg">' +
@@ -1059,6 +1060,13 @@
       status(aud.checked
         ? 'Cancelación de eco apagada: mejor seguimiento, pero usa audífonos o se escuchará a sí misma.'
         : 'Cancelación de eco encendida (para parlantes).');
+    });
+    var fil = q('#kaFiltro');
+    fil.checked = S.cfg.filtro !== false;
+    fil.addEventListener('change', function () {
+      S.cfg.filtro = fil.checked; saveCfg();
+      if (S.micMode === 'mic') setMicMode('mic', true);
+      status(fil.checked ? 'Filtro de parlante encendido: descuenta lo que suena de lo que oye el micrófono.' : 'Filtro de parlante apagado.');
     });
     q('#kaMicDev').addEventListener('change', function () {
       S.cfg.micDev = this.value || null; saveCfg();
@@ -1456,7 +1464,8 @@
     }
     SB.cantaPitch.start(E().ctx(), mode, onPitchSample, {
       deviceId: S.cfg.micDev, audifonos: !!S.cfg.audifonos, antiguo: !!S.cfg.antiguo,
-      onEstado: function (e) { if (vigia) { vigia.estado(e); if (S.vigia === vigia) estadoMic(e); } }
+      onEstado: function (e) { if (vigia) { vigia.estado(e); if (S.vigia === vigia) estadoMic(e); } },
+      referencia: E().salidaReferencia && mode === 'mic' && S.cfg.filtro !== false ? E().salidaReferencia() : null
     }).then(function () {
       if (mode === 'mic' && SB.cantaPitch.stream()) {
         poblarMicrofonos();
