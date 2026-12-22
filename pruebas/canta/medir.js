@@ -2,7 +2,7 @@
 /* ============================================================
    Banco de pruebas de la captación de voz de Canta.
 
-     node pruebas/canta/medir.js [--base <dir con canta-pitch*.js>] [--json salida.json] [--solo texto] [--otras]
+     node pruebas/canta/medir.js [--base <dir con canta-pitch*.js>] [--json salida.json] [--solo texto] [--otras] [--respaldo]
 
    Corre el código REAL (el AudioWorklet y el estabilizador de
    canta-pitch.js) fuera del navegador, sobre voces con tono conocido:
@@ -20,6 +20,7 @@
      tiembla  movimiento cuadro a cuadro del trazo en centésimas (p90)
      atraso   ms entre que cantas y que el tono aparece (el que mejor calza)
      CPU      ms de cálculo por segundo de audio
+   --respaldo mide el camino sin AudioWorklet (ScriptProcessor de 2048).
    No se publica en la app ni va al service worker.
    ============================================================ */
 'use strict';
@@ -30,6 +31,7 @@ const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? proces
 const RAIZ = path.join(__dirname, '..', '..');
 const BASE = path.resolve(arg('--base', path.join(RAIZ, 'app/tools/canta')));
 const SOLO = arg('--solo', '');
+const RESPALDO = process.argv.includes('--respaldo');
 const MEDIA = path.join(RAIZ, 'app/canta-media');
 
 /* ---------- azar repetible ---------- */
@@ -43,6 +45,7 @@ function azar(semilla) {
 // El worklet recibe bloques de 128. 'ref' es opcional (segunda entrada: lo que
 // la app está tocando), por si el worklet la sabe usar.
 function correrWorklet(x, sr, ref) {
+  if (RESPALDO) return correrRespaldo(x, sr);
   const salida = [];
   const mundo = {
     sampleRate: sr, currentTime: 0, currentFrame: 0, console, Math, Float32Array, Float64Array, Int32Array,
@@ -62,12 +65,22 @@ function correrWorklet(x, sr, ref) {
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
   return { cuadros: salida, cpu: ms / (x.length / sr) };
 }
-function estabilizar(cuadros) {
+// Sin AudioWorklet: el mismo análisis en la página, en tandas de 2048. 'llega'
+// es el final de la tanda: ahí recién se ve lo que venía adentro.
+function correrRespaldo(x, sr) {
+  const an = new (cargarPagina()._Analyzer)(sr), salida = []; let fin = 0;
+  an.onFrame = f => salida.push(Object.assign({}, f, { llega: fin }));
+  const t0 = process.hrtime.bigint();
+  for (let i = 0; i + 2048 <= x.length; i += 2048) { fin = (i + 2048) / sr; an.feed(x.subarray(i, i + 2048), fin); }
+  return { cuadros: salida, cpu: Number(process.hrtime.bigint() - t0) / 1e6 / (x.length / sr) };
+}
+function cargarPagina() {
   const w = { SB: {} };
   const mundo = { window: w, SB: w.SB, navigator: {}, console, Math, setInterval, clearInterval, Float32Array, Float64Array };
   vm.runInNewContext(fs.readFileSync(path.join(BASE, 'canta-pitch.js'), 'utf8'), mundo);
-  return w.SB.cantaPitch._probar(cuadros);
+  return w.SB.cantaPitch;
 }
+const estabilizar = cuadros => cargarPagina()._probar(cuadros);
 
 /* ---------- voces sintéticas ---------- */
 const hz = m => 440 * Math.pow(2, (m - 69) / 12);
@@ -210,12 +223,16 @@ const casos = [
 ];
 
 const F = { acierto: 1, octava: 1, perdida: 1, falsa: 1, cent: 1, tiembla: 1, atraso: 0, CPU: 1 }, res = {};
+if (RESPALDO && !process.env.CANTA_UNO) {       // el núcleo está copiado en dos archivos: que siga igual
+  const nucleo = a => (/--- núcleo[^]*--- fin del núcleo/.exec(fs.readFileSync(path.join(BASE, a), 'utf8')) || [''])[0].replace(/^ +/gm, '');
+  if (nucleo('canta-pitch-worklet.js') !== nucleo('canta-pitch.js')) { console.error('OJO: el núcleo del detector difiere entre canta-pitch-worklet.js y canta-pitch.js'); process.exitCode = 1; }
+}
 if (!process.env.CANTA_UNO) console.log('caso'.padEnd(36) + Object.keys(F).map(k => k.padStart(9)).join(''));
 if (!process.env.CANTA_UNO) {                   // cada caso en su proceso, varios a la vez
   const { spawn } = require('child_process'), os = require('os');
   const cola = casos.map(c => c[0]).filter(n => n.includes(SOLO)), listos = {};
   const uno = async () => { let n; while ((n = cola.shift())) await new Promise(r => {
-    const h = spawn(process.execPath, [__filename, '--base', BASE].concat(OTRAS ? ['--otras'] : []), { env: Object.assign({}, process.env, { CANTA_UNO: n }), stdio: ['ignore', 'pipe', 'inherit'] });
+    const h = spawn(process.execPath, [__filename, '--base', BASE].concat(OTRAS ? ['--otras'] : [], RESPALDO ? ['--respaldo'] : []), { env: Object.assign({}, process.env, { CANTA_UNO: n }), stdio: ['ignore', 'pipe', 'inherit'] });
     let s = ''; h.stdout.on('data', d => s += d); h.on('close', () => { try { listos[n] = JSON.parse(s, (k, z) => z === null ? NaN : z); } catch (e) { console.error('falló: ' + n); process.exitCode = 1; } r(); }); }); };
   Promise.all(Array.from({ length: Math.max(1, Math.min(4, os.cpus().length)) }, uno)).then(() => {
     for (const [n] of casos) if (listos[n]) fila(n, res[n] = listos[n]);

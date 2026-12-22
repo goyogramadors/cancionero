@@ -4,7 +4,7 @@
 
    Camino normal: getUserMedia (sin procesamiento de voz del
    navegador) → AudioWorklet (canta-pitch-worklet.js) que publica
-   {t, f0, clarity, rms} crudos. Respaldo sin worklet: ScriptProcessor
+   {t, f0, clarity, rms} crudos (más cands y tc, opcionales). Respaldo sin worklet: ScriptProcessor
    con el mismo YIN acá.
 
    Estabilización (para que el indicador no "se vuelva loco"):
@@ -168,78 +168,193 @@
   }
 
   /* ---------- YIN de respaldo (ScriptProcessor), igual al worklet ---------- */
-  function Analyzer(srEff) {
-    this.srEff = srEff; this.W = 1024; this.HOP = 256;
-    this.buf = new Float32Array(this.W); this.filled = 0;
-    this.hopBuf = new Float32Array(this.HOP); this.hopFill = 0;
-    this.acc = 0; this.accN = 0;
-    this.tauMin = Math.max(2, Math.floor(srEff / 1000));
-    this.tauMax = Math.floor(srEff / 65);
-    this.d = new Float32Array(this.tauMax + 1);
-    this.onFrame = null;
+  /* --- núcleo del detector: idéntico en canta-pitch-worklet.js y canta-pitch.js --- */
+  // Baja la tasa a ~16 kHz sea cual sea la del equipo (44,1/48/96 kHz, 16 kHz de
+  // Bluetooth). Filtra antes de botar muestras (si no, las "s" y los platillos se
+  // pliegan sobre la voz) y saca lo que está bajo 100 Hz: retumbe, golpes y zumbido.
+  // A una voz grave le quedan sus armónicos, que bastan para saber el período.
+  function Decimador(sr) {
+    this.factor = Math.max(1, Math.round(sr / 16000));
+    this.srEff = sr / this.factor;
+    this.y = 0;                             // última muestra de salida
+    var L = this.factor === 1 ? 1 : 9 * this.factor | 1, m = (L - 1) / 2, fc = 4000 / sr, s = 0, i;
+    this.h = new Float32Array(L);
+    for (i = 0; i < L; i++) {               // seno cardinal con ventana de Hamming
+      var k = i - m;
+      this.h[i] = (0.54 + 0.46 * Math.cos(Math.PI * k / (m + 1))) *
+        (k ? Math.sin(2 * Math.PI * fc * k) / (Math.PI * k) : 2 * fc);
+      s += this.h[i];
+    }
+    for (i = 0; i < L; i++) this.h[i] /= s;
+    this.L = L; this.z = new Float32Array(2 * L); this.p = 0; this.n = 0;
+    var w = 2 * Math.PI * 100 / this.srEff, al = Math.sin(w) / Math.SQRT2, a0 = 1 + al;
+    this.b = (1 + Math.cos(w)) / 2 / a0; this.a1 = -2 * Math.cos(w) / a0; this.a2 = (1 - al) / a0;
+    this.s1 = 0; this.s2 = 0;
   }
-  Analyzer.prototype.feed = function (samples) {
-    for (var i = 0; i < samples.length; i++) {
-      this.acc += samples[i];
-      if (++this.accN === 3) {
-        var s = this.acc / 3; this.acc = 0; this.accN = 0;
-        this.push(s);
-      }
-    }
+  // Entra una muestra; true cuando hay una nueva de salida en .y
+  Decimador.prototype.mete = function (x) {
+    var L = this.L, z = this.z, h = this.h;
+    z[this.p] = x; z[this.p + L] = x;       // doble copia: se lee de corrido, sin módulo
+    if (++this.p === L) this.p = 0;
+    if (++this.n < this.factor) return false;
+    this.n = 0;
+    var s = 0, p = this.p;
+    for (var i = 0; i < L; i++) s += h[i] * z[p + i];
+    s *= this.b;
+    var y = s + this.s1;
+    // el silencio digital tiene que salir en cero exacto, no en una cola infinita
+    if (y < 1e-15 && y > -1e-15) y = 0;
+    this.s1 = this.s2 - 2 * s - this.a1 * y;
+    this.s2 = s - this.a2 * y;
+    this.y = y;
+    return true;
   };
-  Analyzer.prototype.push = function (s) {
-    var W = this.W, HOP = this.HOP;
-    if (this.filled < W) {
-      this.buf[this.filled++] = s;
-      if (this.filled === W) this.analyze();
-      return;
+
+  // YIN con la diferencia calculada por FFT: cuesta menos que hacerla a mano y
+  // entrega la curva completa, así se comparan todos los períodos candidatos en
+  // vez de quedarse con el primero que baje de un umbral fijo.
+  function Detector(sr) {
+    var W = Math.round(0.064 * sr), M = 256, i;
+    while (M < W) M *= 2;
+    this.sr = sr; this.W = W; this.M = M;
+    this.HOP = Math.round(0.016 * sr);
+    this.tauMin = Math.floor(sr / 1500);
+    this.tauMax = Math.floor(sr / 62);
+    this.buf = new Float32Array(W); this.falta = W;
+    this.cola = new Float32Array(this.HOP); this.nCola = 0;
+    this.d = new Float64Array(this.tauMax + 1);
+    this.re = new Float64Array(M); this.im = new Float64Array(M);
+    this.cos = new Float64Array(M / 2); this.sen = new Float64Array(M / 2);
+    for (i = 0; i < M / 2; i++) {
+      this.cos[i] = Math.cos(2 * Math.PI * i / M); this.sen[i] = -Math.sin(2 * Math.PI * i / M);
     }
-    this.hopBuf[this.hopFill++] = s;
-    if (this.hopFill === HOP) {
-      this.buf.copyWithin(0, HOP);
-      this.buf.set(this.hopBuf, W - HOP);
-      this.hopFill = 0;
-      this.analyze();
+    this.rev = new Uint16Array(M);
+    for (i = 1; i < M; i++) this.rev[i] = (this.rev[i >> 1] >> 1) | (i & 1 ? M >> 1 : 0);
+    this.antes = 0;                         // f0 del cuadro anterior, 0 si no hubo voz
+  }
+  // Entra una muestra decimada; devuelve un cuadro cada ~16 ms, o null
+  Detector.prototype.push = function (s) {
+    if (this.falta) {
+      this.buf[this.W - this.falta] = s;
+      return --this.falta ? null : this.analyze();
     }
+    this.cola[this.nCola++] = s;
+    if (this.nCola < this.HOP) return null;
+    this.nCola = 0;
+    this.buf.copyWithin(0, this.HOP);
+    this.buf.set(this.cola, this.W - this.HOP);
+    return this.analyze();
   };
-  Analyzer.prototype.analyze = function () {
-    var x = this.buf, W = this.W, tauMax = this.tauMax, tauMin = this.tauMin;
-    var N = W - tauMax, i, rms = 0;
-    for (i = 0; i < W; i++) rms += x[i] * x[i];
-    rms = Math.sqrt(rms / W);
-    if (rms < 0.003) { this.onFrame({ f0: 0, clarity: 0, rms: rms }); return; }
-    var d = this.d, running = 0, tauBest = -1, valBest = 1e9;
-    for (var tau = 1; tau <= tauMax; tau++) {
-      var sum = 0;
-      for (i = 0; i < N; i++) { var df = x[i] - x[i + tau]; sum += df * df; }
-      running += sum;
-      var cm = sum * tau / (running || 1e-12);
-      d[tau] = cm;
-      if (tau >= tauMin) {
-        if (cm < valBest) { valBest = cm; tauBest = tau; }
-        if (cm < 0.15 && tau + 1 <= tauMax) {
-          var t2 = tau;
-          while (t2 + 1 <= tauMax) {
-            var sum2 = 0;
-            for (i = 0; i < N; i++) { var d2 = x[i] - x[i + t2 + 1]; sum2 += d2 * d2; }
-            running += sum2;
-            var cm2 = sum2 * (t2 + 1) / running;
-            d[t2 + 1] = cm2;
-            if (cm2 < d[t2]) t2++; else break;
-          }
-          tauBest = t2; valBest = d[t2];
-          break;
+  Detector.prototype.fft = function () {
+    var M = this.M, re = this.re, im = this.im, rev = this.rev, C = this.cos, S = this.sen, i, j, t;
+    for (i = 1; i < M; i++) {
+      j = rev[i];
+      if (j > i) { t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (var h = 1, salto = M >> 1; h < M; h <<= 1, salto >>= 1) {
+      for (var k = 0, q = 0; k < h; k++, q += salto) {
+        var c = C[q], s = S[q];
+        for (i = k; i < M; i += 2 * h) {
+          j = i + h;
+          var a = re[j] * c - im[j] * s, b = re[j] * s + im[j] * c;
+          re[j] = re[i] - a; im[j] = im[i] - b; re[i] += a; im[i] += b;
         }
       }
     }
-    if (tauBest < 0) { this.onFrame({ f0: 0, clarity: 0, rms: rms }); return; }
-    var tf = tauBest;
-    if (tauBest > tauMin && tauBest < tauMax) {
-      var a = d[tauBest - 1], b = d[tauBest], c = d[tauBest + 1];
-      var den = a + c - 2 * b;
-      if (Math.abs(den) > 1e-12) tf += 0.5 * (a - c) / den;
+  };
+  // Valor de la curva entre dos muestras (Lagrange de 6 puntos alrededor de t)
+  function entre(d, t, corre) {
+    var a = corre < 0 ? -3 : -2, s = 0;
+    for (var i = a; i < a + 6; i++) {
+      var p = d[t + i];
+      for (var j = a; j < a + 6; j++) if (j !== i) p *= (corre - j) / (i - j);
+      s += p;
     }
-    this.onFrame({ f0: this.srEff / tf, clarity: Math.max(0, Math.min(1, 1 - valBest)), rms: rms });
+    return s;
+  }
+  // {f0, clarity, rms, cands: [{f0, clarity}] de mejor a peor, centro}: 'centro' es
+  // a cuántos segundos del final de la ventana está lo que se midió
+  Detector.prototype.analyze = function () {
+    var x = this.buf, W = this.W, M = this.M, T = this.tauMax, d = this.d, re = this.re, im = this.im;
+    var ini = T, i, t, e = 0;               // x[ini..W): lo más reciente, que se compara con su pasado
+    for (i = 0; i < W; i++) e += x[i] * x[i];
+    var r = { f0: 0, clarity: 0, rms: Math.sqrt(e / W), cands: [], centro: W / 2 / this.sr };
+    if (r.rms < 0.003) { this.antes = 0; return r; }   // silencio evidente: ni calcular
+
+    // correlación de x[T..W) contra x entero: las dos señales van en una sola FFT
+    // (parte real e imaginaria) y la vuelta es otra igual
+    for (i = 0; i < M; i++) {
+      im[i] = i < W ? x[i] : 0;
+      re[i] = i >= ini && i < W ? x[i] : 0;
+    }
+    this.fft();
+    for (i = 0; i <= M / 2; i++) {
+      var j = (M - i) % M;
+      var ar = (re[i] + re[j]) / 2, ai = (im[i] - im[j]) / 2;
+      var br = (im[i] + im[j]) / 2, bi = (re[j] - re[i]) / 2;
+      re[i] = re[j] = ar * br + ai * bi;
+      im[j] = ai * br - ar * bi; im[i] = -im[j];
+    }
+    this.fft();
+
+    var e0 = 0, suma = 0;
+    for (i = ini; i < W; i++) e0 += x[i] * x[i];
+    var et = e0;
+    d[0] = 1;
+    for (t = 1; t <= T; t++) {
+      et += x[ini - t] * x[ini - t] - x[W - t] * x[W - t];
+      var v = Math.max(0, e0 + et - 2 * re[t] / M);
+      suma += v;
+      d[t] = v * t / (suma || 1e-12);       // CMNDF
+    }
+
+    // Cada valle es un período posible. Uno largo tiene que ser bastante mejor que
+    // uno corto (si no, es un múltiplo del verdadero: octava abajo), y pesa un poco
+    // haber estado cerca en el cuadro anterior. La raíz agranda las diferencias
+    // entre valles casi perfectos, donde el armónico fuerte se delata.
+    var c = [];
+    for (t = this.tauMin; t < T; t++) {
+      if (d[t] >= 0.6 || d[t] > d[t - 1] || d[t] >= d[t + 1]) continue;
+      var curva = d[t - 1] + d[t + 1] - 2 * d[t], dif = d[t - 1] - d[t + 1];
+      var corre = curva > 1e-12 ? 0.5 * dif / curva : 0;
+      var val = Math.max(0, d[t] - 0.25 * dif * corre), tau = t + corre;
+      // en los agudos el valle es más angosto que una muestra y la parábola lo ve
+      // menos hondo de lo que es: ahí ganaba la octava de abajo
+      if (t < 32) val = Math.max(0, Math.min(val, entre(d, t, corre)));
+      var costo = Math.sqrt(val) + 0.08 * Math.log2(tau / this.tauMin);
+      if (this.antes) costo += 0.08 * Math.min(1, Math.abs(Math.log2(tau * this.antes / this.sr)));
+      c.push({ f0: this.sr / tau, clarity: 1 - val, costo: costo });
+    }
+    c.sort(function (a, b) { return a.costo - b.costo; });
+    for (i = 0; i < c.length && i < 5; i++) r.cands.push({ f0: c[i].f0, clarity: c[i].clarity });
+    if (c.length) {
+      r.f0 = c[0].f0; r.clarity = c[0].clarity;
+      r.centro = (W - T + this.sr / r.f0) / 2 / this.sr;
+    }
+    this.antes = r.clarity >= 0.6 ? r.f0 : 0;
+    return r;
+  };
+  /* --- fin del núcleo --- */
+
+  // Una tanda del ScriptProcessor trae varios cuadros: cada uno lleva su propia
+  // hora, contada hacia atrás desde el final de la tanda.
+  function Analyzer(sr) {
+    this.sr = sr; this.onFrame = null; this.t = 0;
+    this.dec = new Decimador(sr);
+    this.det = new Detector(this.dec.srEff);
+  }
+  Analyzer.prototype.feed = function (samples, tFin) {
+    for (var i = 0; i < samples.length; i++) {
+      if (!this.dec.mete(samples[i])) continue;
+      var r = this.det.push(this.dec.y);
+      if (!r) continue;
+      // nunca retrocede, aunque el reloj del navegador venga a tirones
+      this.t = Math.max(this.t, tFin - (samples.length - 1 - i) / this.sr);
+      this.onFrame({
+        t: this.t, tc: this.t - r.centro,
+        f0: r.f0, clarity: r.clarity, rms: r.rms, cands: r.cands
+      });
+    }
   };
 
   /* ---------- captura ---------- */
@@ -360,6 +475,8 @@
   function soltar() {
     St.toma++;
     if (St.espera) { clearTimeout(St.espera); St.espera = null; }
+    // sin este aviso el worklet seguiría vivo en el hilo de audio
+    if (St.node && St.node.port) { try { St.node.port.postMessage({ cmd: 'fin' }); } catch (e) {} }
     ['node', 'srcNode', 'oido', 'sink'].forEach(function (k) {
       if (St[k]) { try { St[k].disconnect(); } catch (e) {} St[k] = null; }
     });
@@ -429,14 +546,14 @@
       }
     }
     if (!node) {
-      var an = new Analyzer(ctx.sampleRate / 3);
-      an.onFrame = function (f) { f.t = ctx.currentTime; recibir(f); };
+      var an = new Analyzer(ctx.sampleRate);
+      an.onFrame = recibir;
       node = ctx.createScriptProcessor(opts.antiguo ? 4096 : 2048, 1, 1);
       node.onaudioprocess = function (e) {
         if (toma !== St.toma) return;
         var x = e.inputBuffer.getChannelData(0);
         mirarOnda(x, 0.99);
-        an.feed(x);
+        an.feed(x, ctx.currentTime);
       };
     }
     St.node = node;
@@ -558,6 +675,9 @@
     // el MediaStream vivo del micrófono, para poder grabarlo (null en modo
     // prueba o con el micrófono apagado)
     stream() { return St.stream; },
+
+    // solo para medir el respaldo desde pruebas/canta/medir.js
+    _Analyzer: Analyzer,
 
     // solo para medir el estabilizador con cuadros sintéticos (ver README).
     // No lo usan las herramientas.
