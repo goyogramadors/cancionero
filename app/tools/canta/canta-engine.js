@@ -486,10 +486,14 @@
   function round2(x) { return Math.round(x * 100) / 100; }
 
   /* ================= render tono/velocidad ================= */
+  // Junto a este mismo archivo: el sitio de alumnos vive en otra carpeta y una
+  // ruta relativa a la página no encontraría el Worker
+  var DSP_URL = document.currentScript && document.currentScript.src
+    ? document.currentScript.src.replace(/canta-engine\.js.*$/, 'canta-dsp.js') : 'tools/canta/canta-dsp.js';
   var jobRejects = {}; // id → reject de los trabajos en vuelo (para poder cancelarlos)
   function getWorker(pista) {
     if (St.workers[pista]) return St.workers[pista];
-    try { St.workers[pista] = new Worker('tools/canta/canta-dsp.js'); } catch (e) { return null; }
+    try { St.workers[pista] = new Worker(DSP_URL); } catch (e) { return null; }
     return St.workers[pista];
   }
   // mata los Workers (cancela el trabajo en curso) y rechaza sus promesas pendientes
@@ -1037,6 +1041,7 @@
     loadFromServer: function (id) { return loadFromServer(id); },
     loadSaved: loadSaved,
     loadFresh: loadFresh,
+    soltarCarga: function () { cargaSeq++; },   // te quedaste con la canción actual: ignora la que venía
     importFiles: importFiles,
     importDirHandle: importDirHandle,
     deleteSaved: idbDelete,

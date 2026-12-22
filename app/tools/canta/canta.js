@@ -688,7 +688,7 @@
         else {
           await E().loadFresh(id);
         }
-      }
+      } else if (E().soltarCarga) E().soltarCarga();
       if (mySeq !== S.mountSeq) return;
       mountPlayer();
     } catch (e) {
