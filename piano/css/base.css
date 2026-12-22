@@ -107,7 +107,7 @@ dialog form{margin-top:14px;text-align:right}
   .carga svg{width:46%;height:52%}
   .cab #rep-ajustes{display:none}.cab .tit{flex:1 1 90px}#rep-hud{order:5;width:100%;justify-content:space-around}#rep-hud div{display:flex;gap:6px;align-items:baseline}
   .cab .btn span{display:none}.cab .btn{padding:0 12px}
-  .ctl{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.ctl>*{flex:none}
+  .ctl{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.ctl>*{flex:none}#rep-play{order:-2;min-width:0;padding:0 14px}#rep-play span{display:none}#rep-modo{order:-1}#rep-modo button{padding:0 10px}
   #rep-hud{gap:12px}#rep-hud b{font-size:17px}
 }
 @media(max-height:480px){.pie{height:104px}.cab{padding-block:4px}.cab .tit small{display:none}#rep-ayuda{display:none}.escena{grid-template-rows:22px minmax(0,1fr)}#rep-mini{height:22px}}

@@ -21,7 +21,7 @@
     }
     return r;
   }
-  let pulsos = [];
+  let pulsos = [], tAyuda = 0;
 
   PM.abrirCancion = (c, o = {}) => {
     S = c; op = o;
@@ -57,6 +57,7 @@
   }
   function correr(si) {
     if (si && G.t >= G.fin) reiniciar();
+    clearTimeout(tAyuda); $('#rep-ayuda').hidden = false; if (si) tAyuda = setTimeout(() => $('#rep-ayuda').hidden = true, 3500);
     G.corre = si; if (si) { PM.audio.contexto(); previoT = performance.now(); }
     else PM.audio.callar();
     const b = $('#rep-play'); b.classList.toggle('on', si); b.setAttribute('aria-label', si ? 'Pausar' : 'Tocar'); b.querySelector('span').textContent = si ? 'Pausar' : 'Tocar';

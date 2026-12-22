@@ -87,15 +87,18 @@ window.PM = window.PM || {};
     oscs[0].onended = () => { todas.delete(v); g.disconnect(); };
     return v;
   }
+  const parlanteYMic = () => PM.entrada.estado.mic === 'escuchando' && !PM.ajustes.audifonos;
   PM.audio = {
     contexto,
     on(m, vel = .8) { PM.audio.off(m); voces.set(m, voz(m, vel)); },
     off(m) { const v = voces.get(m); if (v) { v.fin(); voces.delete(m); } },
     tocar(m, dur, vel = .7, retardo = 0) {
       const t = contexto().currentTime + retardo;
+      if (parlanteYMic() && PM.vista !== 'tocar') PM.entrada.sordoHasta = Math.max(PM.entrada.sordoHasta, performance.now() + (retardo + dur + .25) * 1000);
       voz(m, vel, t).fin(t + Math.max(.08, dur));
     },
     click(fuerte) {
+      if (parlanteYMic()) return; // el micrófono contaría el clic como una nota: queda sólo el pulso visual
       const c = contexto(), o = c.createOscillator(), g = c.createGain(), t = c.currentTime;
       o.type = 'square'; o.frequency.value = fuerte ? 1760 : 1180;
       g.gain.setValueAtTime(fuerte ? .11 : .06, t); g.gain.exponentialRampToValueAtTime(.0001, t + .045);
