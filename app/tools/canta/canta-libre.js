@@ -89,8 +89,10 @@
       return n >= 3 ? s / n : null;
     }
 
-    c.muestra = function (midi) {
-      var t = ahora();
+    // extra: segundos que esta muestra tardó por sobre lo habitual en llegar
+    // (página atascada); sin descontarlos el trazo se amontona en un punto
+    c.muestra = function (midi, extra) {
+      var t = Math.max(c.tPrev || 0, ahora() - (extra || 0));
       if (midi == null) { c.suave = null; c.fuera = 0; return; }
       // La voz cantada tiembla ±medio semitono varias veces por segundo aunque
       // la nota se sostenga (un silbido no). El trazo va suavizado para que una
@@ -241,11 +243,19 @@
 
   /* ---------------- micrófono (compartido) ---------------- */
   function Escucha(raiz, cfg, alLlegar, melodiaPrueba, estado) {
-    var modo = 'off';
+    var modo = 'off', vigia = null, reloj = null, tAnt = 0, avisado = '';
+    var MIC = SB.cantaMic;   // lo trae canta.js; sin eso anda igual, sin avisos
     function pintar() {
       raiz.querySelectorAll('[data-m]').forEach(function (b) {
         b.setAttribute('aria-pressed', b.dataset.m === modo ? 'true' : 'false');
       });
+    }
+    function cortado() { poner('off'); estado('Se desconectó el micrófono. Conéctalo y vuelve a elegir «Micrófono».'); }
+    function avisar() {
+      var a = vigia.aviso();
+      if (a === avisado) return;
+      avisado = a;
+      estado(a ? a.charAt(0).toUpperCase() + a.slice(1) + '.' : 'Micrófono activo: canta.');
     }
     function poner(m) {
       modo = m; pintar();
@@ -254,13 +264,29 @@
       if (m === 'test') SB.cantaPitch.setTestMelody(melodiaPrueba);
       var ctx = SB.cantaEngine.ctx();
       if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
-      SB.cantaPitch.start(ctx, m, function (s) { alLlegar(s ? s.midi : null); }, {
-        deviceId: cfg.micDev, audifonos: !!cfg.audifonos, antiguo: !!cfg.antiguo
+      var v = MIC && m === 'mic' ? MIC.Vigia() : null;
+      vigia = null; avisado = ''; tAnt = 0; reloj = MIC && MIC.Puntual();
+      SB.cantaPitch.start(ctx, m, function (s, crudo) {
+        alLlegar(s ? s.midi : null, s && reloj ? reloj(s.t) : 0);
+        if (!s || !vigia) return;
+        vigia.muestra(s, crudo, tAnt ? Math.min(0.05, Math.max(0.005, s.t - tAnt)) : 0.02, true);
+        tAnt = s.t;
+        avisar();
+      }, {
+        deviceId: cfg.micDev, audifonos: !!cfg.audifonos, antiguo: !!cfg.antiguo,
+        onEstado: function (e) {
+          if (v) v.estado(e);
+          if (v && vigia === v) avisar();
+        }
       }).then(function () {
+        if (v && SB.cantaPitch.stream()) {
+          v.partir(); vigia = v;
+          MIC.alDesconectar(function () { if (!v.sabe()) cortado(); });
+        }
         estado(m === 'mic' ? 'Micrófono activo: canta.' : 'Modo prueba: canto automático, sin micrófono.');
       }).catch(function (e) {
         modo = 'off'; pintar();
-        estado('No pude usar el micrófono: ' + e.message);
+        estado(MIC ? MIC.error(e) : 'No pude usar el micrófono: ' + e.message);
       });
     }
     raiz.querySelectorAll('[data-m]').forEach(function (b) {
@@ -450,10 +476,10 @@
     }
 
     // Una nota cuenta cuando se sostuvo: 0,8 s seguidos dentro de un semitono.
-    function muestra(midi) {
-      carril.muestra(midi);
+    function muestra(midi, extra) {
+      carril.muestra(midi, extra);
       if (R.paso === 'fin') return;
-      var t = ahora();
+      var t = ahora() - (extra || 0);
       if (midi == null) { R.buf = []; return; }
       if (R.buf.length && t - R.buf[R.buf.length - 1].t > 0.15) R.buf = [];
       R.buf.push({ t: t, m: midi });
