@@ -101,7 +101,11 @@
   function status(msg) { if (S.els && S.els.status) S.els.status.textContent = msg || ''; }
 
   /* ================= BIBLIOTECA ================= */
+  // Salir a mitad de canción: el grabador ya no depende del micrófono, así que
+  // hay que pararlo a mano o seguiría grabando silencio
+  function descartarToma() { S.grabando = false; S.tramo = null; E().recStop(); enchufarToma(null); }
   function soltarTodo() {
+    descartarToma();
     if (S.raf) { cancelAnimationFrame(S.raf); S.raf = 0; }
     if (S.applyTimer) { clearTimeout(S.applyTimer); S.applyTimer = null; }
     SB.cantaPitch.stop();
@@ -1848,9 +1852,8 @@
       if (S.trace.length > 500) S.trace.splice(0, S.trace.length - 500);
       // La traza de dibujo es una ventana corta. Para poder comparar tu voz
       // con la original y medir la latencia hace falta la sesión entera.
-      if (S.grabando && !retenida) {
+      if (S.grabando && !retenida && S.tomaTrace.length < 30000) {   // ~8 min, tope de seguridad
         S.tomaTrace.push({ t: Math.round(tAdj * 1000) / 1000, m: Math.round(shown * 100) / 100 });
-        if (S.tomaTrace.length > 30000) S.grabando = false; // ~8 min, tope de seguridad
       }
     }
   }
@@ -3182,6 +3185,7 @@
     // el trabajo del motor sigue en el computador; solo dejamos de sondearlo
     if (P.timer) { clearTimeout(P.timer); P.timer = null; }
     S.screen = null;
+    descartarToma();
     SB.cantaPitch.stop();
     if (SB.cantaEngine) SB.cantaEngine.pause();
   }

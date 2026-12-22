@@ -98,12 +98,31 @@ La herramienta más grande; sirve de ejemplo de una sub-herramienta con audio pe
   ganancia independiente. **Tono y velocidad se pre-renderizan** (no en tiempo real): al cambiarlos
   se procesa el audio completo y se retoma donde iba. Convención clave: **todas las posiciones son
   segundos de la canción original**; el audio renderizado dura `D/tempo` y se convierte al dibujar.
-- **`canta-dsp.js`** — WSOLA (time-stretch) + remuestreo Hermite. Doble uso: Worker (camino normal)
-  o `<script>` clásico (respaldo file://). Estira por `ρ/τ` y remuestrea por `ρ = 2^(semitonos/12)`.
-- **`canta-pitch.js`** (`SB.cantaPitch`) + **`canta-pitch-worklet.js`** — captura del micrófono
-  (getUserMedia sin echoCancellation/noiseSuppression, que matan el canto) y detección YIN en un
-  AudioWorklet (decimación ×3). El estabilizador (compuerta de ruido adaptativa, mediana,
-  anti-octava, retención) vive en `canta-pitch.js`; el modo Prueba genera el pitch desde la melodía.
+- **`canta-dsp.js`** — tono y velocidad: remuestreo sinc filtrado + vocoder de fase con bloqueo por
+  picos. Los ataques se detectan y se copian sin estirar, clavados en su instante; la pista de voz
+  conserva su timbre (formantes) al transponer. Doble uso: Worker (camino normal, uno por pista) o
+  `<script>` clásico (respaldo file://). La ruta del Worker sale de la de `canta-engine.js`, porque el
+  sitio de alumnos vive en otra carpeta.
+- **`canta-pitch.js`** (`SB.cantaPitch`) + **`canta-pitch-worklet.js`** — captura y tono de la voz.
+  - *Detector* (AudioWorklet): decimación con filtro a ~16 kHz desde cualquier tasa, pasaaltos de
+    100 Hz, YIN por FFT que compara todos los valles (62 a 1500 Hz), un cuadro cada ~16 ms. El núcleo
+    está **copiado** en `canta-pitch.js` para el respaldo ScriptProcessor (iPhone antiguo): si tocas
+    uno, toca el otro (`medir.js --respaldo` avisa si difieren).
+  - *Filtro de parlante* (`CanceladorEco`, solo en el worklet): resta lo que la app está tocando.
+    Entrada 1 = `SB.cantaEngine.salidaReferencia()` (`opts.referencia`); entrada 2 = el mismo micrófono
+    sin la cancelación del navegador, que muerde la voz al cantar sobre la música (solo Chrome y
+    parientes). Es solo para detectar: la grabación usa la captura normal. Si no comprueba que hay eco,
+    no toca nada. Se apaga con «Filtrar parlante» o «Audífonos».
+  - *Estabilizador*: compuerta de ruido, corrección de octava que se arrepiente si la evidencia insiste,
+    y suavizado según la distancia (quieto en la nota, inmediato en el salto).
+  - *Recuperación*: si el micrófono se corta, reabre solo (máximo 3 veces por minuto) y avisa por
+    `opts.onEstado`; `info()` trae `estado` y `saturado`.
+- **Medir antes de tocar** (`pruebas/canta/`, no se publica en la app): `medir.js` (captación, con
+  `--otras` de control y `--eco`), `medir-dsp.js` (tono y velocidad) y `puntaje.js` (cantantes de
+  mentira contra el puntaje).
+- **Tiempo:** cada muestra se ubica por su propia hora (`sample.t`), no por cuándo llega. La latencia
+  calibrada son segundos **reales**: se multiplica por la velocidad al pasar a segundos de canción
+  (las tomas lo marcan con `latCancion`; las antiguas se leen con su convención).
 
 - **`canta-libre.js`** (`SB.cantaLibre`) — dos pantallas sin canción fija, que `canta.js` monta en
   `#/canta/libre` y `#/canta/rango` y que aparecen primeras en la biblioteca. **Canta Libre**: carril
@@ -116,7 +135,7 @@ La herramienta más grande; sirve de ejemplo de una sub-herramienta con audio pe
   (`sb.canta.rango`); Canta Libre lo dibuja como franja. Si el archivo no está cargado (sitio de
   alumnos), Canta funciona igual sin esas filas.
 - **Octava del punto en el karaoke:** con «octava libre», la octava en que se muestra la voz es
-  estable (`S.wrapOff`): se fija con la primera muestra y solo cambia si la voz lleva 0,4 s a más de
+  estable (`S.wrapOff`): se fija con la primera muestra y solo cambia si la voz lleva un rato (0,16 s) a más de
   7,5 semitonos de la plataforma. Antes se recalculaba en cada muestra y el punto saltaba hacia la
   nota.
 - **`canta-motor.js`** (`SB.cantaMotor`) — puente con el **motor local** (`canta-prep/motor.py`), que
