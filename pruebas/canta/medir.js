@@ -2,7 +2,7 @@
 /* ============================================================
    Banco de pruebas de la captación de voz de Canta.
 
-     node pruebas/canta/medir.js [--base <dir con canta-pitch*.js>] [--json salida.json] [--solo texto] [--otras]
+     node pruebas/canta/medir.js [--base <dir con canta-pitch*.js>] [--json salida.json] [--solo texto] [--otras] [--eco]
 
    Corre el código REAL (el AudioWorklet y el estabilizador de
    canta-pitch.js) fuera del navegador, sobre voces con tono conocido:
@@ -20,6 +20,7 @@
      tiembla  movimiento cuadro a cuadro del trazo en centésimas (p90)
      atraso   ms entre que cantas y que el tono aparece (el que mejor calza)
      CPU      ms de cálculo por segundo de audio
+   --eco: solo parlante, con más variantes (retardo, distorsión, navegador, audífonos).
    No se publica en la app ni va al service worker.
    ============================================================ */
 'use strict';
@@ -77,7 +78,7 @@ function cantar(sr, notas, o) {
   const R = azar(o.semilla);
   const dur = notas.reduce((a, n) => a + n.d + (n.sil || 0), 0) + 0.8;
   const N = Math.floor(dur * sr), x = new Float32Array(N), f0 = new Float32Array(N);
-  let t0 = 0.4, fase = R.u(), previa = null, deriva = 0;
+  let t0 = o.t0 == null ? 0.4 : o.t0, fase = R.u(), previa = null, deriva = 0;
   for (const n of notas) {
     const a = Math.floor(t0 * sr), b = Math.min(N, Math.floor((t0 + n.d) * sr));
     for (let i = a; i < b; i++) {
@@ -155,6 +156,59 @@ function conParlante(v, rel, retardo) {         // la app suena por parlante y e
   return Object.assign(sumar(v, sala(n, v.sr, 0.25, retardo, 5, true), rel), { tocando: n });
 }
 
+/* ---------- parlante de verdad (--eco) ----------
+   Suena lo mismo que en la app (voz guía a 0,6 + música) y canta otra persona:
+   una voz sintética que sigue las notas de la canción con su propio pulso, o la
+   misma pista deformada en tiempo y tono ("otra toma"). Nunca la guía tal cual:
+   sería idéntica a la referencia, y eso no pasa con nadie de carne y hueso. */
+function karaoke(id, desde, o) {
+  o = Object.assign({ rel: 3, retardo: 0.18, corre: 0, quien: 'sint' }, o);
+  const sr = 48000, dur = 45, r = real(id, desde, dur, sr), N = r.x.length, R = azar(31);
+  const mus = decodificar(path.join(r.dir, r.j.files.music), sr, desde, dur), toca = new Float32Array(N);
+  for (let i = 0; i < N; i++) toca[i] = 0.6 * r.x[i] + (mus[i] || 0);
+  let v;
+  if (o.quien === 'toma') {                     // atraso que va y viene: hasta ±30 centésimas de desafinación
+    const D = t => 0.09 + 0.009 * Math.sin(2 * Math.PI * 0.31 * t) + 0.02 * Math.sin(2 * Math.PI * 0.07 * t), x = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const p = i - D(i / sr) * sr, k = Math.floor(p); if (k >= 0) x[i] = r.x[k] + (r.x[k + 1] - r.x[k]) * (p - k); }
+    v = { x, sr, ref: t => r.ref(t - D(t)) };
+  } else {
+    const ns = r.j.notes.filter(n => n.s >= desde + 0.5 && n.e < desde + dur - 1), notas = []; let fin = 0, t0 = 0;
+    ns.forEach((n, i) => {
+      const s = Math.max(fin, n.s - desde + 0.04 * R.n()), e = Math.max(s + 0.08, n.e - desde + 0.03 * R.n());
+      if (i) notas[i - 1].sil = s - fin; else t0 = s;
+      notas.push({ m: n.m + o.corre + 0.15 * R.n(), d: e - s }); fin = e;
+    });
+    const c = cantar(sr, notas, { t0, semilla: 77 }); const x = new Float32Array(N); x.set(c.x.subarray(0, N));
+    v = { x, sr, ref: c.ref };
+  }
+  let par = toca;                               // lo que de verdad sale por el parlante
+  if (o.distorsion) { par = new Float32Array(N); for (let i = 0; i < N; i++) { const z = toca[i] * 3; par[i] = Math.tanh(z + 0.25 * z * z) / 3; } }
+  if (o.deriva) { const y = new Float32Array(N); for (let i = 0; i < N; i++) { const p = i * (1 - o.deriva), k = Math.floor(p); y[i] = par[k] + ((par[k + 1] || 0) - par[k]) * (p - k); } par = y; }
+  let eco = sala(par, sr, 0.25, o.retardo, 5, true);
+  if (o.salto) { const b = sala(par, sr, 0.25, o.retardo + o.salto, 8, true); eco.set(b.subarray(N >> 1), N >> 1); }
+  let e = 0; for (let i = 0; i < N; i++) e += eco[i] * eco[i];
+  const g = o.sinEco ? 0 : rmsVoz(v) * Math.pow(10, -o.rel / 20) / Math.sqrt(e / N), voz = v.x, x = new Float32Array(N), RR = azar(4);
+  if (o.callado) { voz.fill(0); v.ref = () => 0; }
+  for (let i = 0; i < N; i++) { eco[i] *= g; x[i] = voz[i] + eco[i] + 0.0004 * RR.n(); }
+  return Object.assign(v, { x: o.navegador ? cancelacionNavegador(voz, eco, sr) : x, tocando: toca });
+}
+// Remedo de la cancelación de eco del navegador: resta lineal imperfecta y
+// cambiante (deja -12 dB) y encima un supresor por bandas que también muerde la voz.
+function cancelacionNavegador(voz, eco, sr) {
+  const N = voz.length, y = new Float32Array(N), R = azar(12), bandas = [100, 200, 350, 550, 800, 1100, 1500, 2100, 3000, 4500, 7000];
+  let r = 0.25, meta = 0.25;
+  const res = new Float32Array(N);
+  for (let i = 0; i < N; i++) { if (i % 9600 === 0) meta = 0.25 * Math.pow(10, 0.35 * R.n() * 0.7) * (R.u() < 0.5 ? -1 : 1); r += (meta - r) * 0.0005; res[i] = r * eco[i]; }
+  for (const fc of bandas) {                    // pasabanda de dos polos por canal
+    const w = 2 * Math.PI * fc / sr, al = Math.sin(w) / 3.2, a0 = 1 + al, b = al / a0, a1 = -2 * Math.cos(w) / a0, a2 = (1 - al) / a0;
+    const f = z => { const o = new Float32Array(N); let x1 = 0, x2 = 0, y1 = 0, y2 = 0; for (let i = 0; i < N; i++) { const q = b * (z[i] - x2) - a1 * y1 - a2 * y2; x2 = x1; x1 = z[i]; y2 = y1; y1 = q; o[i] = q; } return o; };
+    const v = f(voz), e = f(res); let pv = 0, pe = 0, g = 1;
+    for (let i = 0; i < N; i++) { pv += (v[i] * v[i] - pv) * 0.001; pe += (e[i] * e[i] - pe) * 0.001; const q = Math.max(0.05, pv / (pv + 4 * pe + 1e-9)); g += (q - g) * (q < g ? 0.004 : 0.0004); y[i] += g * (v[i] + e[i]); }
+  }
+  for (let i = 0; i < N; i++) y[i] += 0.0003 * R.n();
+  return y;
+}
+
 /* ---------- medición ---------- */
 function medir(v) {
   const { cuadros, cpu } = correrWorklet(v.x, v.sr, v.tocando);
@@ -189,7 +243,15 @@ const REALES = (OTRAS
   ? [['continentales', 40], ['turista', 60], ['suspicious-minds', 60], ['rie-chinito', 60], ['algo-contigo', 60], ['blues-a-dos', 50]]
   : [['como-fue', 40], ['alfonsina-y-el-mar', 60], ['i-will-survive', 40], ['al-lado-del-camino', 60], ['toy-story', 25], ['la-despedida', 50]])
   .map(([p, d]) => [buscar(p), d]).filter(x => x[0]);
-const casos = [
+const ECO = process.argv.includes('--eco');
+const casos = ECO ? REALES.slice(0, 2).reduce((a, [id, d]) => a.concat([
+  ['unísono', {}], ['tercera abajo', { corre: -4 }], ['otra toma', { quien: 'toma' }], ['otra toma, parlante bajo', { quien: 'toma', rel: 12 }],
+  ['parlante más fuerte que tú', { rel: -3 }], ['tercera abajo, retardo salta', { corre: -4, salto: 0.05 }], ['tercera abajo, distorsión', { corre: -4, distorsion: true }],
+  ['tercera abajo, relojes 100 ppm', { corre: -4, deriva: 1e-4 }],
+  ['navegador: unísono', { navegador: true }], ['navegador: tercera abajo', { corre: -4, navegador: true }], ['navegador: otra toma', { quien: 'toma', navegador: true }],
+  ['audífonos: unísono', { sinEco: true }], ['audífonos: otra toma', { quien: 'toma', sinEco: true }],
+  ['callado', { callado: true }], ['callado, distorsión', { callado: true, distorsion: true }], ['callado, navegador', { callado: true, navegador: true }]
+].map(([n, o]) => [id.slice(0, 4) + ' ' + n, () => karaoke(id, d, o)])), []) : [
   ['limpia 48k', () => cantar(48000, escala(57))],
   ['limpia 44.1k', () => cantar(44100, escala(57))],
   ['nota larga con vibrato', () => cantar(48000, [{ m: 60, d: 5, sil: 0.3 }, { m: 55, d: 5 }], { vib: 0.5 })],
@@ -215,7 +277,7 @@ if (!process.env.CANTA_UNO) {                   // cada caso en su proceso, vari
   const { spawn } = require('child_process'), os = require('os');
   const cola = casos.map(c => c[0]).filter(n => n.includes(SOLO)), listos = {};
   const uno = async () => { let n; while ((n = cola.shift())) await new Promise(r => {
-    const h = spawn(process.execPath, [__filename, '--base', BASE].concat(OTRAS ? ['--otras'] : []), { env: Object.assign({}, process.env, { CANTA_UNO: n }), stdio: ['ignore', 'pipe', 'inherit'] });
+    const h = spawn(process.execPath, [__filename, '--base', BASE].concat(OTRAS ? ['--otras'] : [], ECO ? ['--eco'] : []), { env: Object.assign({}, process.env, { CANTA_UNO: n }), stdio: ['ignore', 'pipe', 'inherit'] });
     let s = ''; h.stdout.on('data', d => s += d); h.on('close', () => { try { listos[n] = JSON.parse(s, (k, z) => z === null ? NaN : z); } catch (e) { console.error('falló: ' + n); process.exitCode = 1; } r(); }); }); };
   Promise.all(Array.from({ length: Math.max(1, Math.min(4, os.cpus().length)) }, uno)).then(() => {
     for (const [n] of casos) if (listos[n]) fila(n, res[n] = listos[n]);
