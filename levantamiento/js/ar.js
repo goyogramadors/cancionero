@@ -339,17 +339,22 @@
     alSalir = fin;
     sesionId = D.nuevoId('s');
     pieza = piezaNueva(); cerradas = []; pisosY = []; pisoAnterior = null; salirSinGuardar = false;
+    // La capa se muestra recién cuando la cámara abrió: si no abre, no debe quedar encima de la página.
+    capa.hidden = true;
+    const pedido = navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'],
+      optionalFeatures: ['dom-overlay', 'anchors'],
+      domOverlay: { root: capa }
+    });
+    // Algunas ventanas (la que abre otra app por encima de Chrome) dejan el pedido colgado sin responder.
+    let vencido = false;
+    const plazo = new Promise((_, rechazar) => setTimeout(() => {
+      vencido = true;
+      const e = new Error('la cámara no respondió'); e.name = 'TimeoutError'; rechazar(e);
+    }, 15000));
+    pedido.then(s => { if (vencido) s.end().catch(() => {}); }, () => {});
+    sesion = await Promise.race([pedido, plazo]);
     capa.hidden = false;
-    try {
-      sesion = await navigator.xr.requestSession('immersive-ar', {
-        requiredFeatures: ['hit-test'],
-        optionalFeatures: ['dom-overlay', 'anchors'],
-        domOverlay: { root: capa }
-      });
-    } catch (e) {
-      capa.hidden = true;
-      throw e;
-    }
     sesion.addEventListener('end', terminado);
     try {
       if (!sesion.domOverlayState) throw new Error('este navegador abre la cámara, pero no muestra botones encima. Actualiza Chrome');
