@@ -105,6 +105,11 @@ escribe las plataformas directo en el `canta.json` del paquete — así las ven 
 Selección múltiple (Ctrl+clic o botón "Varias") para mover varias juntas sin sonido, y Ctrl+C/Ctrl+V
 (o botones Copiar/Pegar) que pegan en el cabezal.
 
+**Piano Master** (`piano/`, app aparte, global `window.PM`): aprender piano con notas que caen (espera la nota,
+desafío con puntaje, MIDI y MusicXML, oye el piano por micrófono o cable) y lecciones-juego. Contrato entre
+módulos en `piano/CONTRATO.md`. Se abre como pestaña de Cancionero con `SB.paginaExterna`
+(`app/tools/pianomaster/`), distinta de la pestaña Piano (`app/tools/piano/`).
+
 **Mini Estudio** (`estudio/`, app aparte, global `window.ME`): grabadora multipista simple
 (pistas, loops, ritmos de batería CC0, efectos de voz de Canta, velocidad sin cambiar el tono con
 `canta-dsp.js`, exportar WAV). Lee las canciones de `app/canta-media/` y, con el motor, separa en

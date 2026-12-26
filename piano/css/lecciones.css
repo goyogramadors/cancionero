@@ -1,0 +1,174 @@
+/* Piano Master · lecciones-juegos. Prefijo lx-. Variables en base.css. */
+.lx { max-width: 880px; margin: 0 auto; padding: 16px 16px 40px; color: var(--tinta); }
+.lx *, .lx *::before { box-sizing: border-box; }
+.lx h1, .lx h2, .lx p, .lx ol, .lx dl, .lx dd { margin: 0; padding: 0; }
+.lx [hidden] { display: none !important; }
+.lx-btn { min-height: 44px; }
+.lx button:focus-visible { outline: 2px solid var(--der); outline-offset: 2px; }
+.lx-fila { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+
+.lx-estrellas { display: inline-flex; gap: 2px; flex: none; }
+.lx-estrellas svg { width: 18px; height: 18px; fill: none; stroke: #5b6974; stroke-width: 1.6; stroke-linejoin: round; }
+.lx-estrellas svg.on { fill: var(--oro); stroke: var(--oro); }
+.lx-estrellas.grande { gap: 10px; }
+.lx-estrellas.grande svg { width: 68px; height: 68px; stroke-width: 1; }
+.lx-estrellas.grande svg:nth-child(2) { transform: translateY(-12px); }
+
+/* Camino */
+.lx-intro { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; padding: 12px 0 24px; }
+.lx-intro > div { flex: 1 1 260px; }
+.lx-intro h1 { font-size: clamp(30px, 6vw, 42px); line-height: 1.1; letter-spacing: -.02em; }
+.lx-intro p { color: var(--suave); margin-top: 8px; max-width: 46ch; line-height: 1.5; }
+.lx-aviso { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; margin-bottom: 20px; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--panel); }
+.lx-unidad { display: grid; grid-template-columns: 180px 1fr; gap: 0 24px; padding: 20px 0; border-top: 1px solid var(--linea); }
+.lx-unidad h2, .lx-libre h2 { font-size: 18px; line-height: 1.3; padding-top: 14px; }
+.lx-unidad ol { list-style: none; }
+.lx-unidad li { position: relative; }
+.lx-leccion { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 68px; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radio); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.lx-leccion:hover { background: var(--panel); }
+.sigue .lx-leccion { background: var(--panel); border-color: var(--der); }
+.lx-l-txt { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.lx-l-txt strong { font-weight: 650; line-height: 1.25; }
+.lx-l-txt span { color: var(--suave); font-size: 14px; line-height: 1.35; }
+.lx-l-txt em { font-style: normal; font-size: 14px; font-weight: 600; color: var(--der); }
+/* Cada lección es una nota: vacía si está pendiente, llena cuando la pasas. */
+.lx-cabeza { width: 28px; height: 38px; flex: none; }
+.lx-cabeza path { stroke: #5b6974; stroke-width: 2.4; fill: none; }
+.lx-cabeza ellipse { stroke: #5b6974; stroke-width: 2.6; fill: none; }
+.hecha .lx-cabeza path { stroke: var(--tinta); }
+.hecha .lx-cabeza ellipse { fill: var(--tinta); stroke: var(--tinta); }
+.sigue .lx-cabeza path, .sigue .lx-cabeza ellipse { stroke: var(--der); }
+
+.lx-libre { border-top: 1px solid var(--linea); padding: 20px 0; }
+.lx-niveles { display: inline-flex; margin: 14px 0; border: 1px solid var(--linea); border-radius: var(--radio); overflow: hidden; max-width: 100%; }
+.lx-niveles button { min-height: 44px; padding: 0 18px; border: 0; background: none; color: var(--suave); font: inherit; cursor: pointer; }
+.lx-niveles button + button { border-left: 1px solid var(--linea); }
+.lx-niveles button[aria-pressed="true"] { background: var(--tinta); color: var(--fondo); font-weight: 600; }
+.lx-niveles button:focus-visible { outline-offset: -3px; }
+.lx-tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.lx-tarjeta { display: grid; gap: 4px; align-content: start; padding: 16px; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--panel); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.lx-tarjeta:hover { border-color: var(--suave); }
+.lx-tarjeta > span { color: var(--suave); font-size: 14px; }
+.lx-tarjeta .lx-pie { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+.lx-pie small { font-size: 13px; font-variant-numeric: tabular-nums; }
+
+/* Cabecera de explicación y juego */
+.lx-cab { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.lx-cab-t { flex: 1; min-width: 0; line-height: 1.25; }
+.lx-marcador { display: flex; gap: 14px; color: var(--suave); font-size: 13px; }
+.lx-marcador span { display: grid; justify-items: end; }
+.lx-marcador b { font-size: 20px; line-height: 1.1; color: var(--tinta); font-variant-numeric: tabular-nums; }
+.lx-racha.viva b { color: var(--oro); }
+.lx-racha.salto b { animation: lx-salto .28s ease-out; }
+.lx-avance { display: flex; gap: 3px; margin: 14px 0 0; }
+.lx-avance i { flex: 1; height: 5px; border-radius: 3px; background: var(--linea); }
+.lx-avance .actual { background: var(--suave); }
+.lx-avance .bien { background: var(--bien); }
+.lx-avance .regular { background: var(--oro); }
+.lx-avance .mal { background: var(--mal); }
+
+.lx-explica, .lx-juego { display: flex; flex-direction: column; min-height: min(720px, calc(100vh - 90px)); }
+.lx-texto { padding: 28px 0 20px; }
+.lx-texto h1 { font-size: clamp(25px, 5vw, 34px); line-height: 1.15; letter-spacing: -.015em; }
+.lx-texto p { margin-top: 12px; max-width: 58ch; font-size: 17px; line-height: 1.55; color: #d3dce3; }
+.lx-teclado { height: 180px; width: 100%; margin-top: auto; }
+.lx-teclado { position: relative; flex: none; }
+.lx-teclado.tapado::after { content: ''; position: absolute; inset: auto 0 0; height: 25px; background: var(--panel); border-top: 2px solid var(--izq); pointer-events: none; }
+.lx-nombres { align-self: center; margin-bottom: 12px; font-size: 14px; }
+.lx-pasos { margin-top: 18px; justify-content: flex-end; }
+.lx-pasos > :first-child { margin-right: auto; }
+.lx-explica .lx-hoja { margin: 0 auto 18px; }
+
+/* Partitura: papel claro sobre la app oscura */
+.lx-hoja { width: 100%; max-width: 460px; padding: 6px 10px; border-radius: var(--radio); background: #f4efe3; color: #1b2026; }
+.lx-hoja svg { display: block; width: 100%; height: auto; max-height: 210px; }
+.lx-hoja svg text { font: 600 12px system-ui, sans-serif; fill: #1b2026; }
+.lx-linea { stroke: #8b8577; stroke-width: 1; }
+.lx-linea.fuerte { stroke: #3c3a35; stroke-width: 1.3; }
+.lx-clave { fill: none; stroke: #1b2026; stroke-width: 3; stroke-linecap: round; }
+.lx-lleno, .lx-nota ellipse { fill: #1b2026; }
+.lx-palo, .lx-sost, .lx-silencio, .lx-pulso { fill: none; stroke: #1b2026; stroke-width: 1.7; stroke-linecap: round; }
+.lx-silencio { stroke-width: 2.8; stroke-linejoin: round; }
+.lx-pulso { stroke: #a59e8d; }
+.lx-barra { stroke: #1b2026; stroke-width: 4.5; }
+.lx-fig ellipse { fill: #1b2026; stroke: #1b2026; stroke-width: 1.8; }
+.lx-fig ellipse.hueca { fill: #f4efe3; }
+.lx-fig.bien ellipse { fill: #25913a; stroke: #25913a; }
+.lx-fig.regular ellipse { fill: #d18a00; stroke: #d18a00; }
+.lx-fig.mal ellipse { fill: #d6293c; stroke: #d6293c; }
+.lx-cursor { stroke: #0b8f82; stroke-width: 2.5; opacity: 0; }
+.lx-cursor.on { opacity: 1; }
+.lx-ritmo { max-width: 620px; }
+
+/* Juegos */
+.lx-escena { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 18px 0 8px; min-height: 210px; }
+.lx-area { width: 100%; display: grid; place-items: center; }
+.lx-pide { font-size: clamp(76px, 20vw, 132px); font-weight: 750; line-height: 1; letter-spacing: -.04em; transition: color .12s; }
+.lx-area.bien .lx-pide { color: var(--bien); }
+.lx-area .lx-hoja { max-width: 300px; transition: box-shadow .12s; }
+.lx-area.bien .lx-hoja { box-shadow: 0 0 0 4px var(--bien); }
+.lx-pide-acorde { font-size: clamp(52px, 13vw, 88px); text-align: center; }
+.lx-pide-acorde small { font-size: .5em; font-weight: 500; letter-spacing: -.01em; color: var(--suave); }
+.lx-dice { min-height: 3em; display: grid; place-items: center; text-align: center; color: var(--suave); line-height: 1.4; }
+.lx .lx-dice { margin-bottom: 8px; }
+.lx-dice.bien { color: var(--bien); }
+.lx-dice.mal { color: #ff8b96; }
+.lx-tiempo { width: min(300px, 80%); height: 4px; border-radius: 2px; background: var(--linea); overflow: hidden; }
+.lx-tiempo i { display: block; height: 100%; background: var(--oro); transform-origin: left; }
+.lx-eco { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; min-height: 40px; align-items: center; }
+.lx-eco i { width: 34px; height: 25px; border: 3px solid #5b6974; border-radius: 50%; transform: rotate(-18deg); transition: background .1s, border-color .1s; }
+.lx-eco .suena { background: var(--der); border-color: var(--der); }
+.lx-eco .on { background: var(--bien); border-color: var(--bien); }
+.lx-vidas { color: var(--suave); font-size: 14px; }
+.lx .btn:disabled { opacity: .45; cursor: default; }
+.lx-cuenta { min-height: 52px; display: grid; place-items: center; font-size: 17px; color: var(--suave); font-variant-numeric: tabular-nums; }
+.lx-cuenta.entrada { font-size: 44px; font-weight: 750; color: var(--oro); }
+.lx-medidor { display: flex; align-items: center; gap: 10px; width: min(420px, 100%); font-size: 13px; color: var(--suave); }
+.lx-medidor div { position: relative; flex: 1; height: 26px; border-radius: 8px; background: linear-gradient(90deg, transparent 37%, rgba(123, 224, 123, .22) 37% 63%, transparent 63%) var(--panel); }
+.lx-medidor b { position: absolute; top: 5px; width: 4px; height: 16px; margin-left: -2px; border-radius: 2px; }
+.lx-medidor b:first-child { left: 50%; top: 0; width: 1px; height: 26px; margin: 0; background: var(--suave); }
+.lx-medidor .bien { background: var(--bien); }
+.lx-medidor .regular { background: var(--oro); }
+.lx-huecos { display: flex; gap: 10px; width: min(380px, 100%); }
+.lx-huecos div { flex: 1; min-width: 0; text-align: center; }
+.lx-huecos b { display: grid; place-items: center; height: 54px; border: 2px dashed #5b6974; border-radius: var(--radio); font-size: 21px; }
+.lx-huecos .on b { border: 2px solid var(--bien); color: var(--bien); }
+.lx-huecos span { display: block; margin-top: 5px; font-size: 13px; color: var(--suave); }
+
+/* Resultado */
+.lx.lx-final { display: grid; justify-items: center; gap: 18px; text-align: center; padding-top: 8vh; }
+.lx-sobre, .lx-detalle { color: var(--suave); }
+.lx-premio { padding-top: 14px; }
+.lx-premio svg.on { animation: lx-cae .42s cubic-bezier(.2, 1.3, .5, 1) backwards; }
+.lx-premio svg:nth-child(2) { animation-delay: .12s; }
+.lx-premio svg:nth-child(3) { animation-delay: .24s; }
+.lx-final h1 { font-size: clamp(24px, 5vw, 32px); line-height: 1.2; max-width: 22ch; }
+.lx-datos { display: flex; gap: 36px; }
+.lx-datos dt { color: var(--suave); font-size: 14px; }
+.lx-datos dd { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+@keyframes lx-corre { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes lx-salto { 40% { transform: scale(1.35); } }
+@keyframes lx-cae { from { opacity: 0; scale: .3; } }
+
+@media (max-width: 640px) {
+  .lx { padding: 12px 12px 28px; }
+  .lx-unidad { grid-template-columns: 1fr; padding: 12px 0; }
+  .lx-unidad h2 { padding: 4px 0 6px; }
+  .lx-leccion { padding: 10px 8px; gap: 10px; }
+  .lx-estrellas:not(.grande) svg { width: 15px; height: 15px; }
+  .lx-niveles { display: flex; }
+  .lx-niveles button { flex: 1; padding: 0 8px; }
+  .lx-teclado { height: 160px; }
+  .lx-texto { padding: 18px 0 14px; }
+  .lx-pasos .btn { padding-left: 12px; padding-right: 12px; }
+  .lx-marcador { gap: 10px; }
+}
+@media (max-height: 520px) {
+  .lx-teclado { height: 130px; }
+  .lx-escena { min-height: 130px; gap: 8px; padding: 8px 0; }
+  .lx-pide { font-size: 60px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lx-racha.salto b, .lx-premio svg.on { animation: none; }
+}

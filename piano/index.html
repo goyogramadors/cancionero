@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<title>Piano Master</title>
+<meta name="claude:search" content="App para aprender piano con un piano roll: las notas caen hacia el teclado y la app marca los aciertos. Carga archivos MIDI y partituras MusicXML, escucha un piano por micrófono o cable, ajusta la velocidad, separa las manos y espera hasta que toques la nota. Incluye lecciones-juego y piano libre. Fondo oscuro con notas turquesa y naranjas.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101418">
+<link rel="icon" href="icono.svg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/lecciones.css">
+</head>
+<body>
+<header class="barra">
+  <h1><svg viewBox="0 0 34 26" aria-hidden="true"><rect y="14" width="10" height="12" rx="2" fill="#f2f5f7"/><rect x="12" y="14" width="10" height="12" rx="2" fill="#f2f5f7"/><rect x="24" y="14" width="10" height="12" rx="2" fill="#f2f5f7"/><rect x="1" width="8" height="11" rx="2" fill="#37d0c0"/><rect x="25" y="4" width="8" height="7" rx="2" fill="#ff8a5c"/></svg>Piano Master</h1>
+  <nav aria-label="Secciones"><a href="#biblioteca">Canciones</a><a href="#lecciones">Lecciones</a><a href="#libre">Piano libre</a></nav>
+  <button class="btn bt-ajustes" id="ab-ajustes">Ajustes</button>
+</header>
+<main>
+<section id="v-biblioteca" class="bib" hidden>
+  <div class="entrada">
+    <label class="carga">
+      <svg viewBox="0 0 300 230" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><g fill="#04211e"><rect x="60" y="20" width="26" height="70" rx="6"/><rect x="128" y="-8" width="26" height="60" rx="6"/><rect x="196" y="44" width="26" height="96" rx="6"/><rect x="264" y="8" width="26" height="54" rx="6"/><rect x="94" y="118" width="26" height="52" rx="6"/></g><g fill="#ff8a5c"><rect x="162" y="92" width="26" height="104" rx="6"/><rect x="230" y="150" width="26" height="60" rx="6"/></g></svg>
+      <b>Carga un MIDI o una partitura</b>
+      <span>.mid, .musicxml o .mxl. Elige el archivo o arrástralo aquí.<span id="carga-foto" hidden> También una foto o PDF de la partitura: Claude la lee, con posibles errores.</span></span>
+      <input type="file" id="archivo" accept=".mid,.midi,.kar,.musicxml,.xml,.mxl,.pdf,image/png,image/jpeg,image/webp" multiple aria-label="Cargar un MIDI o una partitura">
+    </label>
+    <div class="conecta">
+      <h2>Que escuche tu piano</h2>
+      <p>Así marca tus aciertos mientras tocas. Con cable reconoce acordes completos; con micrófono, sobre todo notas sueltas.</p>
+      <button class="btn bt-mic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a4 4 0 004-4V6a4 4 0 00-8 0v5a4 4 0 004 4zm7-4a1 1 0 00-2 0 5 5 0 01-10 0 1 1 0 00-2 0 7 7 0 006 6.9V21a1 1 0 002 0v-3.1A7 7 0 0019 11z"/></svg><span>Usar micrófono</span></button>
+      <button class="btn bt-midi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3V5zm2 2v10h3v-4H7V7H5zm5 0v6H9v4h6v-4h-1V7h-4zm7 0v6h-1v4h3V7h-2z"/></svg><span>Conectar por cable</span></button>
+    </div>
+  </div>
+  <div id="canciones"></div>
+</section>
+<section id="v-lecciones" hidden></section>
+<section id="v-libre" hidden>
+  <div class="roll" style="background:#0b0f12"><canvas id="libre-roll"></canvas><div id="libre-nota" aria-live="polite"></div></div>
+  <div class="pie" id="libre-teclado"></div>
+</section>
+<section id="v-tocar" hidden>
+  <div class="cab">
+    <button class="btn" id="rep-volver">Volver</button>
+    <div class="tit"><strong id="rep-titulo"></strong><small id="rep-autor"></small> <i id="rep-aprox" hidden>Leída de una imagen: puede traer errores</i></div>
+    <div id="rep-hud"><div><b id="rep-puntos">0</b><span>puntos</span></div><div><b id="rep-racha">0</b><span>racha</span></div><div><b id="rep-prec">–</b><span>precisión</span></div></div>
+    <button class="btn bt-mic" aria-label="Micrófono"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a4 4 0 004-4V6a4 4 0 00-8 0v5a4 4 0 004 4zm7-4a1 1 0 00-2 0 5 5 0 01-10 0 1 1 0 00-2 0 7 7 0 006 6.9V21a1 1 0 002 0v-3.1A7 7 0 0019 11z"/></svg><span>Usar micrófono</span></button>
+    <button class="btn bt-midi" aria-label="Piano por cable"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3V5zm2 2v10h3v-4H7V7H5zm5 0v6H9v4h6v-4h-1V7h-4zm7 0v6h-1v4h3V7h-2z"/></svg><span>Conectar por cable</span></button>
+    <button class="btn bt-ajustes" id="rep-ajustes">Ajustes</button>
+  </div>
+  <div class="ctl">
+    <button class="btn primario" id="rep-play" aria-label="Tocar"><svg class="pl" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg><svg class="pa" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg><span>Tocar</span></button>
+    <button class="btn" id="rep-reinicio">Desde el inicio</button>
+    <div class="seg" id="rep-modo" role="group" aria-label="Modo"><button data-v="escuchar">Escuchar</button><button data-v="practicar">A mi ritmo</button><button data-v="desafio">Desafío</button></div>
+    <div class="seg" id="rep-mano" role="group" aria-label="Mano que tocas"><button data-v="L">Izquierda</button><button data-v="R">Derecha</button><button data-v="B">Ambas</button></div>
+    <div class="vel"><button id="rep-menos" aria-label="Más lento">−</button><input type="range" id="rep-vel" min="25" max="150" step="5" value="100" aria-label="Velocidad"><button id="rep-mas" aria-label="Más rápido">+</button><output><span id="rep-vel-txt">100 %</span><small id="rep-bpm"></small></output></div>
+    <button class="btn" id="rep-bucle">Repetir desde aquí</button>
+    <button class="btn" id="rep-metro">Metrónomo</button>
+  </div>
+  <div class="escena">
+    <canvas id="rep-mini" aria-label="Mapa de la canción: toca para saltar, arrastra para repetir un trozo"></canvas>
+    <div class="roll"><canvas id="rep-roll" role="img" aria-label="Notas que caen hacia el teclado"></canvas><p id="rep-ayuda"></p></div>
+    <div id="rep-fin" hidden><h2 id="fin-titulo"></h2><div id="fin-estrellas"></div><div id="fin-datos"></div><div class="acc"><button class="btn primario" id="fin-otra">Tocar de nuevo</button><button class="btn" id="fin-sig"></button><button class="btn" id="fin-volver">Volver</button></div></div>
+  </div>
+  <div class="pie" id="rep-teclado"></div>
+</section>
+</main>
+<dialog id="ajustes" aria-labelledby="aj-t">
+  <h2 id="aj-t">Ajustes</h2>
+  <label>Nombres de las notas <select data-a="latinas"><option value="true">Do Re Mi</option><option value="false">C D E</option></select></label>
+  <label>Volumen <input type="range" min="0" max="1" step=".05" data-a="volumen"></label>
+  <label><span>Música visible<small>Menos segundos, notas más grandes</small></span><input type="range" min="1.5" max="6" step=".1" data-a="ventana"></label>
+  <label><span>Sensibilidad del micrófono<small>Súbela si no oye tu piano</small></span><input type="range" min="0" max="1" step=".05" data-a="sensibilidad"></label>
+  <label><span>Aceptar otra octava con micrófono</span><input type="checkbox" data-a="octavas"></label>
+  <label><span>Uso audífonos<small>Con micrófono, suena igual el acompañamiento</small></span><input type="checkbox" data-a="audifonos"></label>
+  <label><span>Sonar lo que toco por cable<small>Apágalo si tu piano ya suena</small></span><input type="checkbox" data-a="sonarMidi"></label>
+  <label><span>Letras del computador en las teclas</span><input type="checkbox" data-a="letras"></label>
+  <form method="dialog"><button class="btn primario">Listo</button></form>
+</dialog>
+<div id="aviso" role="status" hidden></div>
+<script src="js/nucleo.js"></script>
+<script src="js/teclado.js"></script>
+<script src="js/importar.js"></script>
+<script src="js/canciones.js"></script>
+<script src="js/lecciones.js"></script>
+<script src="js/reproductor.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
