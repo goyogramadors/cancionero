@@ -105,6 +105,12 @@ escribe las plataformas directo en el `canta.json` del paquete — así las ven 
 Selección múltiple (Ctrl+clic o botón "Varias") para mover varias juntas sin sonido, y Ctrl+C/Ctrl+V
 (o botones Copiar/Pegar) que pegan en el cabezal.
 
+**Mini Estudio** (`estudio/`, app aparte, global `window.ME`): grabadora multipista simple
+(pistas, loops, ritmos de batería CC0, efectos de voz de Canta, velocidad sin cambiar el tono con
+`canta-dsp.js`, exportar WAV). Lee las canciones de `app/canta-media/` y, con el motor, separa en
+6 instrumentos (`canta-prep/separar.py`, `/api/separar`). Formato y visión de conectar Cancionero,
+Piano Master y Mini Estudio en `estudio/CONTRATO.md`.
+
 ### Pendiente / ideas
 - **Parser de pegado inteligente**: pegar letra+acordes y reconocerlos solos (se pospuso; el usuario
   poblará el cancionero a mano con el editor).

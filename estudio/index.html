@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<title>Mini Estudio</title>
+<meta name="claude:search" content="Mini Estudio: grabadora multipista simple para grabar voz, guitarra y piano por separado, armar loops, sumar ritmos de batería (rock, blues, cueca, cumbia, bossa) y mezclar con efectos básicos de voz. Ajusta velocidad sin cambiar el tono y exporta la mezcla en WAV.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f4f1ea">
+<link rel="icon" href="icono.svg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/estudio.css">
+</head>
+<body>
+<header class="barra">
+  <h1><img src="icono.svg" alt="" width="30" height="30">Mini Estudio</h1>
+  <input id="nombre" class="nombre" aria-label="Nombre de la canción" maxlength="60">
+  <div class="der">
+    <button class="btn" id="b-proyectos">Mis canciones</button>
+    <button class="btn" id="b-exportar">Exportar mezcla</button>
+    <button class="btn icono" id="b-ajustes" aria-label="Ajustes" title="Ajustes">⚙</button>
+    <button class="btn icono" id="b-ayuda" aria-label="Ayuda" title="Ayuda">?</button>
+  </div>
+</header>
+
+<section class="transporte" aria-label="Controles">
+  <button class="btn" id="b-inicio" title="Volver al inicio" aria-label="Volver al inicio">⏮</button>
+  <button class="btn primario" id="b-tocar"><span class="pl">▶</span><span class="pa">⏸</span> <span class="tx">Tocar</span></button>
+  <button class="btn grabar" id="b-grabar"><span class="punto"></span> Grabar</button>
+  <div class="reloj"><b id="pos-compas">1.1</b><small id="pos-seg">0:00</small></div>
+  <div class="grupo tempo" title="Tempo: golpes por minuto">
+    <button id="bpm-menos" aria-label="Más lento">−</button>
+    <input id="bpm" type="number" min="30" max="250" aria-label="Tempo en golpes por minuto">
+    <button id="bpm-mas" aria-label="Más rápido">+</button>
+    <span>BPM</span>
+  </div>
+  <label class="grupo" title="Compás">
+    <select id="compas" aria-label="Compás"><option>4/4</option><option>3/4</option><option>6/8</option><option>12/8</option></select>
+  </label>
+  <button class="btn interruptor" id="b-metro" aria-pressed="false">Metrónomo</button>
+  <div class="grupo zoom"><button id="zoom-menos" aria-label="Alejar">−</button><span>Zoom</span><button id="zoom-mas" aria-label="Acercar">+</button></div>
+</section>
+
+<main id="mesa">
+  <div class="regla-fila"><div class="esquina"></div><div class="regla-scroll" id="regla-scroll"><canvas id="regla"></canvas></div></div>
+  <div class="cuerpo" id="cuerpo">
+    <div class="cabezas" id="cabezas"></div>
+    <div class="carriles-scroll" id="carriles-scroll"><div class="carriles" id="carriles"><div class="cabezal" id="cabezal"></div></div></div>
+  </div>
+  <div class="vacio" id="vacio" hidden>
+    <p><b>Tu canción está vacía.</b> Empieza con un ritmo, grabando algo o subiendo un audio.</p>
+  </div>
+</main>
+
+<section class="agregar" aria-label="Agregar">
+  <button class="tarjeta" id="a-grabar"><i>🎤</i><b>Grabar</b><span>Voz, guitarra, piano… con el micrófono</span></button>
+  <button class="tarjeta" id="a-ritmo"><i>🥁</i><b>Ritmo</b><span>Batería de rock, blues, cueca y más</span></button>
+  <button class="tarjeta" id="a-subir"><i>📁</i><b>Subir audio</b><span>Un mp3, wav o m4a que ya tengas</span></button>
+  <button class="tarjeta" id="a-canta"><i>🎶</i><b>Canción de Canta</b><span>Su música sin la voz, para cantar o tocar encima</span></button>
+  <button class="tarjeta" id="a-separar"><i>✂️</i><b>Separar instrumentos</b><span>Saca voz, batería, bajo, guitarra y piano de un audio</span></button>
+  <input type="file" id="archivo" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aac,.webm" hidden multiple>
+</section>
+
+<aside class="panel" id="panel" hidden></aside>
+<div class="modal" id="modal" hidden><div class="caja" role="dialog" aria-modal="true" id="modal-caja"></div></div>
+<div class="grabando" id="grabando" hidden>
+  <div><b id="gr-texto">Grabando…</b><div class="medidor"><i id="gr-nivel"></i></div><small id="gr-info"></small></div>
+  <button class="btn primario" id="gr-parar">Parar</button>
+</div>
+<div class="aviso" id="aviso" hidden role="status"></div>
+
+<script src="js/nucleo.js"></script>
+<script src="js/sonido.js"></script>
+<script src="js/ritmos.js"></script>
+<script src="js/fuentes.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
