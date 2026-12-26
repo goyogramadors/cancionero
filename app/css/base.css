@@ -43,6 +43,12 @@ nav.tabs button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #view{padding-top:26px}
 body.con-pagina .app{max-width:none;padding-bottom:0}
 body.con-pagina #view{padding-top:0;margin:0 -20px}
+@media (max-width:620px){
+  nav.tabs{flex-wrap:wrap;margin-left:-12px}
+  nav.tabs button{padding-left:12px;padding-right:12px}
+  body.con-pagina header.top{gap:4px 12px}
+  body.con-pagina header.top .wordmark{display:none}
+}
 
 /* ---------- repertorio ---------- */
 .rep-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:6px}

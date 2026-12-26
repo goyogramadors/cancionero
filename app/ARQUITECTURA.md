@@ -21,6 +21,7 @@ flowchart TD
     CORE --> T2[tools/practice<br/>Práctica · secondary]
     CORE --> T3[tools/piano<br/>Piano (unidades y lecciones) · primary]
     CORE --> T6[tools/estudio<br/>Estudio · primary · iframe de ../estudio/]
+    CORE --> T7[tools/pianomaster<br/>Piano Master · primary · iframe de ../piano/]
     CORE --> Tn[tools/…<br/>tus próximas herramientas]
     DATA[data/songs.js<br/>biblioteca semilla] --> ST
 ```

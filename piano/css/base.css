@@ -112,3 +112,4 @@ dialog form{margin-top:14px;text-align:right}
 }
 @media(max-height:480px){.pie{height:104px}.cab{padding-block:4px}.cab .tit small{display:none}#rep-ayuda{display:none}.escena{grid-template-rows:22px minmax(0,1fr)}#rep-mini{height:22px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.tocando #aviso{bottom:calc(clamp(112px,22vh,190px) + 24px)}
