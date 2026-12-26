@@ -1,0 +1,11 @@
+{
+  "name": "Levantamiento",
+  "short_name": "Levantamiento",
+  "description": "Levantamiento arquitectónico con la cámara del celular, exportable a Archiblocks.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [{ "src": "icono.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
