@@ -13,7 +13,8 @@
   'use strict';
   const geo = LV.geo;
   const EXT = 0.15;            // espesor supuesto del muro exterior (no se ve desde adentro)
-  const TABIQUE_MAX = 0.40;    // dos lados enfrentados a menos de esto son un tabique
+  const TABIQUE_MAX = 0.75;    // dos lados enfrentados a menos de esto son un tabique (adobe y albañilería gruesa)
+  const TABIQUE_MIN = 0.08;    // espesor mínimo: lados que se tocan o se pasan por error de medida
   const COLORES = ['#dbeafe', '#dcfce7', '#fef3c7', '#fce7f3', '#e0e7ff', '#ccfbf1', '#fee2e2', '#ede9fe'];
 
   const P = p => ({ x: +p[0].toFixed(4), y: +p[1].toFixed(4) });
@@ -57,23 +58,31 @@
     for (let x = 0; x < lados.length; x++) for (let y = x + 1; y < lados.length; y++) {
       const A = lados[x], B = lados[y];
       if (A.ri === B.ri || dot(A.u, B.u) > -0.996) continue;
-      const d = dot(resta(B.a, A.a), A.n);
-      if (d < 0.005 || d > TABIQUE_MAX) continue;
+      const d0 = dot(resta(B.a, A.a), A.n);
+      if (d0 < -0.10 || d0 > TABIQUE_MAX + 0.1) continue;
       const s1 = dot(resta(B.a, A.a), A.u), s2 = dot(resta(B.b, A.a), A.u);
       const lo = Math.max(0, Math.min(s1, s2)), hi = Math.min(A.L, Math.max(s1, s2));
       if (hi - lo < 0.10) continue;
+      // separación medida al medio del tramo compartido (los lados pueden no ser del todo paralelos)
+      const pm = sum(A.a, A.u, (lo + hi) / 2);
+      const pB = sum(B.a, B.u, dot(resta(pm, B.a), B.u));
+      const d = dot(resta(pB, pm), A.n);
+      if (d < -0.05 || d > TABIQUE_MAX) continue;
+      const esp = Math.max(TABIQUE_MIN, d);
       const pa = sum(A.a, A.u, lo), pb = sum(A.a, A.u, hi);
+      // si el tabique llega a una esquina exterior, se prolonga hasta el eje del muro exterior
+      const ea = lo < 0.06 ? -EXT / 2 : 0, eb = A.L - hi < 0.06 ? EXT / 2 : 0;
       const w = {
         id: 't-' + (++nt), kind: 'tabique',
-        a: P(sum(pa, A.n, d / 2)), b: P(sum(pb, A.n, d / 2)),
-        thickness: +d.toFixed(3), height: +Math.max(A.h, B.h).toFixed(3), baseZ: 0, levelId: nivel,
+        a: P(sum(sum(pa, A.u, ea), A.n, d / 2)), b: P(sum(sum(pb, A.u, eb), A.n, d / 2)),
+        thickness: +esp.toFixed(3), height: +Math.max(A.h, B.h).toFixed(3), baseZ: 0, levelId: nivel,
         openings: [], phase: 'existente'
       };
       walls.push(w);
-      A.tramos.push({ lo, hi, w, izquierda: true });
+      A.tramos.push({ lo, hi, w, izquierda: true, esp });
       // en B, el mismo tramo medido desde B.a
       const tb1 = dot(resta(pa, B.a), B.u), tb2 = dot(resta(pb, B.a), B.u);
-      B.tramos.push({ lo: Math.max(0, Math.min(tb1, tb2)), hi: Math.min(B.L, Math.max(tb1, tb2)), w, izquierda: false });
+      B.tramos.push({ lo: Math.max(0, Math.min(tb1, tb2)), hi: Math.min(B.L, Math.max(tb1, tb2)), w, izquierda: false, esp });
     }
 
     // 3. Muros exteriores: lo que queda de cada lado sin vecino, corrido medio espesor hacia afuera
@@ -97,12 +106,15 @@
         if (s0 < TOL) {
           const c = prev && prev.libres.length && prev.L - prev.libres[prev.libres.length - 1][1] < TOL
             ? cruceLineas(sum(prev.a, prev.n, m), prev.u, sum(l.a, l.n, m), l.u) : null;
-          a = c || sum(sum(l.a, l.n, m), l.u, -m);
+          // al otro lado de la esquina hay un tabique: llegar hasta su eje
+          const t = prev && prev.tramos.find(x => !x.exterior && prev.L - x.hi < TOL);
+          a = c || sum(sum(l.a, l.n, m), l.u, -Math.max(m, t ? t.esp / 2 + 0.01 : m));
         }
         if (l.L - s1 < TOL) {
           const c = next && next.libres.length && next.libres[0][0] < TOL
             ? cruceLineas(sum(l.a, l.n, m), l.u, sum(next.a, next.n, m), next.u) : null;
-          b = c || sum(sum(sum(l.a, l.u, l.L), l.n, m), l.u, m);
+          const t = next && next.tramos.find(x => !x.exterior && x.lo < TOL);
+          b = c || sum(sum(sum(l.a, l.u, l.L), l.n, m), l.u, Math.max(m, t ? t.esp / 2 + 0.01 : m));
         }
         const w = {
           id: 'm-' + (++nm), kind: 'muro', a: P(a), b: P(b), thickness: EXT,

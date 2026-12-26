@@ -53,13 +53,18 @@
     return c;
   }
   // Vértice más cercano (a menos de 24 px): {rec, i, p}
-  function verticeCerca(p, col) {
+  // Prefiere las esquinas de `prefer` (la pieza de la cota en curso, o la que está bajo el dedo).
+  function verticeCerca(p, col, prefer) {
     const lim = 24 * mpp();
     let mejor = null;
-    for (const r of D.estado.recintos) D.enPlanta(r, col).forEach((q, i) => {
-      const d = geo.dist(p, q);
-      if (d < lim && (!mejor || d < mejor.d)) mejor = { rec: r, i, p: q, d };
-    });
+    const recs = prefer ? [prefer, ...D.estado.recintos.filter(r => r !== prefer)] : D.estado.recintos;
+    for (const r of recs) {
+      D.enPlanta(r, col).forEach((q, i) => {
+        const d = geo.dist(p, q);
+        if (d < lim && (!mejor || d < mejor.d)) mejor = { rec: r, i, p: q, d };
+      });
+      if (r === prefer && mejor) return mejor;
+    }
     return mejor;
   }
 
@@ -129,7 +134,8 @@
         const nx = (b[1] - a[1]) / L, ny = -(b[0] - a[0]) / L;   // normal hacia afuera (antihorario)
         const mx = (a[0] + b[0]) / 2 + nx * tx * 1.1, my = (a[1] + b[1]) / 2 + ny * tx * 1.1;
         const medida = r.medidas[i];
-        texto(grupo, mx, my, a, b, medida ? fmt(L) : '≈' + fmt(L), 'cota' + (medida ? ' huincha' : ''), tx, { 'data-r': r.id, 'data-i': i, 'data-t': 'arista' });
+        const choca = medida && Math.abs(L - medida) > 0.02;
+        texto(grupo, mx, my, a, b, medida ? (choca ? `${fmt(medida)}! (${fmt(L)})` : fmt(L)) : '≈' + fmt(L), 'cota' + (medida ? ' huincha' : '') + (choca ? ' choca' : ''), tx, { 'data-r': r.id, 'data-i': i, 'data-t': 'arista' });
       });
 
       // vanos
@@ -161,7 +167,7 @@
         for (const p of [a, b]) el('line', { x1: p[0] - nx, y1: -(p[1] - ny), x2: p[0] + nx, y2: -(p[1] + ny) }, gc);
         el('line', { x1: a[0], y1: -a[1], x2: b[0], y2: -b[1], class: 'toque', 'data-r': r.id, 'data-k': k, 'data-t': 'cota' }, gc);
         const mx = (a[0] + b[0]) / 2 - nx * 1.6, my = (a[1] + b[1]) / 2 - ny * 1.6;
-        const etiqueta = (cta.valor ? fmt(L) : '≈' + fmt(L)) + (cta.texto ? ' ' + cta.texto : '');
+        const etiqueta = (cta.valor ? fmt(cta.valor) : '≈' + fmt(L)) + (cta.texto ? ' ' + cta.texto : '');
         texto(gc, mx, my, a, b, etiqueta, 'cota-txt' + (cta.valor ? ' huincha' : ''), tx * 0.9, { 'data-r': r.id, 'data-k': k, 'data-t': 'cota' });
       });
 
@@ -208,6 +214,7 @@
   // Arrastrar muebles y notas; tocar para elegir.
   let arrastre = null;
   svg.addEventListener('pointerdown', ev => {
+    arrastre = null;
     if (modo !== 'elegir') return;
     const g = ev.target.closest('[data-t="mueble"],[data-t="nota"]');
     if (!g) return;
@@ -229,6 +236,10 @@
     if (arrastre.tipo === 'mueble') arrastre.obj.c = nuevo; else arrastre.obj.p = nuevo;
     dibujar();
   });
+  svg.addEventListener('pointercancel', () => {
+    if (arrastre && arrastre.movio) D.guardar();
+    arrastre = null; ultimoArrastre = null;
+  });
   svg.addEventListener('pointerup', () => {
     if (arrastre && arrastre.movio) { D.guardar(); arrastre.fin = Date.now(); }
     ultimoArrastre = arrastre; arrastre = null;
@@ -247,7 +258,7 @@
       return;
     }
     if (modo === 'cota') {
-      const v = verticeCerca(p, col);
+      const v = verticeCerca(p, col, cotaInicio ? cotaInicio.rec : piezaEn(p, col));
       const punto = v ? { rec: v.rec, i: v.i, p: v.p } : { rec: piezaEn(p, col), i: null, p };
       if (!punto.rec) return;
       if (!cotaInicio) { cotaInicio = punto; document.getElementById('ayuda-modo').textContent = 'Ahora el otro extremo'; dibujar(); return; }
@@ -282,6 +293,23 @@
   function seleccionar(s) { sel = s; dibujar(); abrirPanel(); }
   function cerrarPanel() { sel = null; panel.hidden = true; panel.innerHTML = ''; document.body.classList.remove('con-panel'); }
 
+  // Revisa una medida de huincha: metros, no centímetros, y no muy lejos de lo medido.
+  function revisarMedida(v, referencia, boton) {
+    if (v == null) return true;
+    if (v > 20) { avisoPanel('¿Está en centímetros? Escríbela en metros, por ejemplo 4,20.'); return false; }
+    if (referencia > 0 && Math.abs(v - referencia) / referencia > 0.25 && !boton.dataset.ok) {
+      boton.dataset.ok = 1;
+      avisoPanel(`Es muy distinta de lo medido (${fmt(referencia)} m). Si está bien, toca Guardar otra vez.`);
+      return false;
+    }
+    return true;
+  }
+  function avisoPanel(t) {
+    let p = document.getElementById('p-aviso');
+    if (!p) { p = document.createElement('p'); p.id = 'p-aviso'; p.className = 'dato alerta'; panel.querySelector('.acciones').before(p); }
+    p.textContent = t;
+  }
+
   /* ---------------- paneles ---------------- */
   function opcionesMuebles(actual) {
     return Object.entries(D.MUEBLES).map(([k, v]) => `<option value="${k}" ${k === actual ? 'selected' : ''}>${v.nombre}</option>`).join('');
@@ -312,6 +340,7 @@
         <label>Altura de piso a cielo (m) <input id="p-altura" inputmode="decimal" value="${r.altura == null ? '' : fmt(r.altura)}" placeholder="${fmt(D.ALTURA_SUPUESTA)} si no la mides"></label>
         <label class="fila"><input type="checkbox" id="p-rectos" ${r.rectos ? 'checked' : ''}> Enderezar esquinas cercanas a 90°</label>
         <p class="dato">${pts.length} lados · ${fmt(Math.abs(geo.area(pts)))} m² · ${r.medidas.filter(Boolean).length + r.cotas.filter(c => c.valor && c.ai != null).length} medidas de huincha</p>
+        ${D.conflictos(r).length ? `<p class="dato alerta">Estas medidas no calzan entre sí y el plano no puede cumplirlas todas: ${D.conflictos(r).map(c => `${c.que} ${fmt(c.medida)} m (queda ${fmt(c.plano)})`).join(', ')}. Revisa si alguna está mal anotada.</p>` : ''}
         <div class="acciones"><button class="btn" id="p-borrar">Borrar pieza</button><button class="btn primario" id="p-ok">Listo</button></div>`;
     } else if (sel.tipo === 'arista') {
       const L = geo.dist(pts[sel.i], pts[(sel.i + 1) % pts.length]);
@@ -327,7 +356,7 @@
       html = `
         <h3>${v.tipo === 'puerta' ? 'Puerta' : 'Ventana'} · ${esc(r.nombre)}</h3>
         <label>Tipo <select id="p-tipo"><option value="puerta" ${v.tipo === 'puerta' ? 'selected' : ''}>Puerta</option><option value="ventana" ${v.tipo === 'ventana' ? 'selected' : ''}>Ventana</option></select></label>
-        <label>Distancia desde la esquina (m) <input id="p-t" inputmode="decimal" value="${fmt(v.t)}"></label>
+        <label>Distancia desde la esquina ${v.arista + 1} del lado ${v.arista + 1}, yendo hacia la esquina ${(v.arista + 1) % pts.length + 1} (m) <input id="p-t" inputmode="decimal" value="${fmt(v.t)}"></label>
         <label>Ancho (m) <input id="p-ancho" inputmode="decimal" value="${fmt(v.ancho)}"></label>
         <label>Antepecho (m) <input id="p-antepecho" inputmode="decimal" value="${fmt(v.antepecho)}"></label>
         <label>Alto del vano (m) <input id="p-alto" inputmode="decimal" value="${fmt(v.alto)}"></label>
@@ -386,11 +415,19 @@
         r.rectos = $('p-rectos').checked;
         listo();
       };
-      $('p-rectos').onchange = () => { r.rectos = $('p-rectos').checked; D.guardar(); dibujar(); abrirPanel(); };
+      $('p-rectos').onchange = () => {
+        const nombre = $('p-nombre').value, altura = $('p-altura').value;
+        r.rectos = $('p-rectos').checked; D.guardar(); dibujar(); abrirPanel();
+        $('p-nombre').value = nombre; $('p-altura').value = altura;
+      };
       borrarDos(() => D.estado.recintos.splice(D.estado.recintos.indexOf(r), 1));
     } else if (sel.tipo === 'arista') {
       const i = sel.i;
-      $('p-ok').onclick = () => { const v = num($('p-medida').value); r.medidas[i] = v && v > 0.05 ? v : null; listo(); };
+      $('p-ok').onclick = () => {
+        const v = num($('p-medida').value);
+        if (!revisarMedida(v, geo.dist(r.ar[i], r.ar[(i + 1) % r.ar.length]), $('p-ok'))) return;
+        r.medidas[i] = v && v > 0.05 ? v : null; listo();
+      };
       $('p-quitar').onclick = () => { r.medidas[i] = null; listo(); };
       $('p-vano').onclick = () => {
         const L = geo.dist(pts[i], pts[(i + 1) % pts.length]);
@@ -408,8 +445,9 @@
       };
       $('p-ok').onclick = () => {
         v.tipo = $('p-tipo').value;
-        v.t = Math.max(0, num($('p-t').value) ?? v.t);
-        v.ancho = Math.max(0.1, num($('p-ancho').value) ?? v.ancho);
+        const L = geo.dist(pts[v.arista], pts[(v.arista + 1) % pts.length]);
+        v.ancho = Math.min(L, Math.max(0.1, num($('p-ancho').value) ?? v.ancho));
+        v.t = Math.min(L - v.ancho, Math.max(0, num($('p-t').value) ?? v.t));
         v.antepecho = Math.max(0, num($('p-antepecho').value) ?? v.antepecho);
         v.alto = Math.max(0.1, num($('p-alto').value) ?? v.alto);
         listo();
@@ -425,6 +463,8 @@
       const k = sel.i;
       $('p-ok').onclick = () => {
         const v = num($('p-medida').value);
+        const [ca, cb] = D.extremosCota(r, D.colocacion(), r.cotas[k]);
+        if (!revisarMedida(v, geo.dist(ca, cb), $('p-ok'))) return;
         r.cotas[k].valor = v && v > 0.02 ? v : null;
         r.cotas[k].texto = $('p-texto').value.trim();
         listo();
@@ -454,14 +494,15 @@
   function panelHuincha() {
     cerrarPanel(); elegirModo('elegir');
     const filas = [{ largo: '', giro: 90 }, { largo: '', giro: 90 }, { largo: '', giro: 90 }];
+    let nombreH = 'Pieza ' + (D.estado.recintos.length + 1), alturaH = '';
     const giros = [[90, 'izquierda 90°'], [-90, 'derecha 90°'], [45, 'izquierda 45°'], [-45, 'derecha 45°'], [135, 'izquierda 135°'], [-135, 'derecha 135°']];
     function pintar() {
       panel.innerHTML = `<h3>Pieza con huincha</h3>
         <p class="dato">Párate en una esquina y da la vuelta a la pieza. Anota el largo de cada lado y hacia dónde giras al llegar a la esquina siguiente. El último lado lo cierra la app (no hace falta medirlo).</p>
-        <label>Nombre <input id="h-nombre" value="Pieza ${D.estado.recintos.length + 1}" maxlength="40"></label>
+        <label>Nombre <input id="h-nombre" value="${esc(nombreH)}" maxlength="40"></label>
         ${filas.map((f, i) => `<div class="dos lado"><label>Lado ${i + 1} (m) <input data-i="${i}" class="h-largo" inputmode="decimal" value="${esc(f.largo)}"></label>
           <label>Luego gira <select data-i="${i}" class="h-giro">${giros.map(([g, t]) => `<option value="${g}" ${g === f.giro ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>`).join('')}
-        <label>Altura piso a cielo (m, opcional) <input id="h-altura" inputmode="decimal"></label>
+        <label>Altura piso a cielo (m, opcional) <input id="h-altura" inputmode="decimal" value="${esc(alturaH)}"></label>
         <div class="acciones"><button class="btn" id="h-mas">+ Lado</button><button class="btn primario" id="h-crear">Crear pieza</button></div>
         <p class="dato" id="h-error"></p>
         <button class="cerrar" id="p-cerrar" aria-label="Cerrar">×</button>`;
@@ -471,9 +512,15 @@
       panel.querySelectorAll('.h-largo').forEach(i => i.oninput = () => { filas[+i.dataset.i].largo = i.value; });
       panel.querySelectorAll('.h-giro').forEach(s => s.onchange = () => { filas[+s.dataset.i].giro = +s.value; });
       $('p-cerrar').onclick = cerrarPanel;
+      $('h-nombre').oninput = e => { nombreH = e.target.value; };
+      $('h-altura').oninput = e => { alturaH = e.target.value; };
       $('h-mas').onclick = () => { filas.push({ largo: '', giro: 90 }); pintar(); };
       $('h-crear').onclick = () => {
-        const lados = filas.map(f => ({ largo: num(f.largo), giro: f.giro })).filter(f => f.largo && f.largo > 0.05);
+        const todos = filas.map(f => ({ largo: num(f.largo), giro: f.giro }));
+        let fin = todos.length; while (fin > 0 && !(todos[fin - 1].largo > 0.05)) fin--;
+        const lados = todos.slice(0, fin);
+        if (lados.some(l => !(l.largo > 0.05))) { $('h-error').textContent = 'Hay un lado vacío entre medio: complétalo o bórralo.'; return; }
+        if (lados.some(l => l.largo > 30)) { $('h-error').textContent = 'Algún largo parece estar en centímetros: escríbelo en metros, por ejemplo 4,20.'; return; }
         if (lados.length < 2) { $('h-error').textContent = 'Anota al menos dos lados.'; return; }
         const pts = [[0, 0]];
         let ang = 0;

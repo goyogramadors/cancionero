@@ -12,10 +12,12 @@
   const $estado = document.getElementById('ar-estado');
   const $medida = document.getElementById('ar-medida');
 
-  let sesion = null, gl = null, refLocal = null, fuenteHit = null, prog = null, buf = null;
+  let sesion = null, gl = null, refLocal = null, viewerRef = null, fuenteHit = null, prog = null, buf = null;
+  let salirSinGuardar = false;
   let modo = 'muro';
   let mira = null;          // último impacto: {pos:[x,y,z], normal:[x,y,z], horizontal, matriz}
   let pisosY = [];          // alturas de superficies horizontales vistas (para estimar el piso)
+  let pisoAnterior = null;  // piso de la pieza anterior, mientras la nueva junta muestras
   let sesionId = null;
   let pieza = null;         // pieza en curso: {muros:[[p,q]...], pendiente, altura, vanos:[], vanoPend}
   let cerradas = [];        // piezas cerradas en esta sesión (para dibujarlas): {pts, y, h}
@@ -29,7 +31,7 @@
   function piezaNueva() { return { muros: [], pendiente: null, altura: null, vanos: [], vanoPend: null, notas: [], cotas: [], muebles: [] }; }
 
   function pisoY() {
-    if (!pisosY.length) return null;
+    if (pisosY.length < 5) return pisoAnterior ?? (pisosY.length ? Math.min(...pisosY) : null);
     const s = pisosY.slice().sort((a, b) => a - b);
     return s[Math.floor(s.length * 0.1)];
   }
@@ -124,6 +126,14 @@
     else if (pieza.pendiente) pieza.pendiente = null;
     else if (pieza.muros.length) pieza.muros.pop();
     else if (pieza.vanos.length) pieza.vanos.pop();
+    else if (cerradas.length) {   // reabrir la última pieza cerrada en esta sesión
+      const c = cerradas.pop();
+      const i = D.estado.recintos.indexOf(c.rec);
+      if (i >= 0) { D.estado.recintos.splice(i, 1); D.guardar(); }
+      pieza = c.copia;
+      aviso(c.rec.nombre + ' reabierta: sigue marcando o vuelve a cerrarla');
+      return;
+    }
     aviso('Deshecho');
   }
 
@@ -133,6 +143,8 @@
     if (pieza.muros.length < 3) { aviso('Marca al menos 3 muros'); return false; }
     let pts = poligono(pieza.muros, true);
     if (Math.abs(geo.area(pts)) < 0.5) { aviso('La pieza salió muy chica: revisa el orden de los muros'); return false; }
+    if (seCruza(pts)) { aviso('Los muros se cruzan: deben ir en orden, dando la vuelta. Usa Deshacer'); return false; }
+    const copia = JSON.parse(JSON.stringify(pieza));
     const rec = D.agregarRecinto({ sesion: sesionId, ar: pts, altura: pieza.altura, alturaOrigen: pieza.altura ? 'camara' : null });
     pts = rec.ar;   // puede haberse invertido para quedar antihoraria
     for (const v of pieza.vanos) {
@@ -148,11 +160,26 @@
     rec.cotas.push(...pieza.cotas);
     rec.elementos.push(...pieza.muebles);
     D.guardar();
-    cerradas.push({ pts, y: pisoY() ?? 0, h: pieza.altura || D.ALTURA_SUPUESTA });
+    cerradas.push({ pts, y: pisoY() ?? 0, h: pieza.altura || D.ALTURA_SUPUESTA, rec, copia });
     pieza = piezaNueva();
+    // cada pieza mide su propio piso (puede haber un escalón); el anterior queda de respaldo
+    pisoAnterior = pisoY(); pisosY = [];
     elegirModo('muro');
     aviso(`${rec.nombre} guardada (${Math.abs(geo.area(pts)).toFixed(1).replace('.', ',')} m²). Nueva pieza o Terminar`);
     return true;
+  }
+
+  function seCruza(pts) {
+    const n = pts.length;
+    const cruzan = (a, b, c, d) => {
+      const o = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+      return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+    };
+    for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      if (cruzan(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n])) return true;
+    }
+    return false;
   }
 
   let avisoHasta = 0;
@@ -239,7 +266,7 @@
     if (pend && mira) lineas([...pend, ...mira.pos], AM, gl.LINES);
     // mira
     if (mira) {
-      lineas(CIRCULO, mira.valido ? BL : [1, 0.3, 0.3, 1], gl.LINE_LOOP, mira.matriz);
+      lineas(CIRCULO, !mira.valido ? [1, 0.3, 0.3, 1] : mira.estimado ? [1, 0.85, 0.1, 1] : BL, gl.LINE_LOOP, mira.matriz);
       lineas(CRUZ, BL, gl.LINES, mira.matriz);
     }
   }
@@ -279,6 +306,22 @@
       }
     }
 
+    // Sin impacto (piso liso, cerca de un muro): se prolonga la mirada hasta el plano del piso.
+    if (!mira && (modo === 'muro' || modo === 'puerta' || modo === 'ventana' || modo === 'cota' || modo === 'nota')) {
+      const y0 = pisoY(), vp = viewerRef && frame.getPose(viewerRef, refLocal);
+      if (y0 != null && vp) {
+        const m = vp.transform.matrix, o = [m[12], m[13], m[14]], dir = [-m[8], -m[9], -m[10]];
+        if (dir[1] < -0.15) {
+          const t = (y0 - o[1]) / dir[1];
+          if (t > 0 && t < 8) {
+            const pos = [o[0] + dir[0] * t, y0, o[2] + dir[2] * t];
+            const matriz = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, pos[0], pos[1], pos[2], 1]);
+            mira = { pos, normal: [0, 1, 0], horizontal: true, matriz, valido: true, estimado: true };
+          }
+        }
+      }
+    }
+
     gl.useProgram(prog);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     for (const vista of pose.views) {
@@ -295,7 +338,7 @@
   async function iniciar(fin) {
     alSalir = fin;
     sesionId = D.nuevoId('s');
-    pieza = piezaNueva(); cerradas = []; pisosY = [];
+    pieza = piezaNueva(); cerradas = []; pisosY = []; pisoAnterior = null; salirSinGuardar = false;
     capa.hidden = false;
     try {
       sesion = await navigator.xr.requestSession('immersive-ar', {
@@ -307,17 +350,23 @@
       capa.hidden = true;
       throw e;
     }
-    gl = canvas.getContext('webgl', { xrCompatible: true, alpha: true });
-    await gl.makeXRCompatible?.();
-    prepararGL();
-    sesion.updateRenderState({ baseLayer: new XRWebGLLayer(sesion, gl) });
-    refLocal = await sesion.requestReferenceSpace('local');
-    const viewer = await sesion.requestReferenceSpace('viewer');
-    fuenteHit = await sesion.requestHitTestSource({ space: viewer });
     sesion.addEventListener('end', terminado);
-    if (!sesion.domOverlayState) {   // sin capa de botones no se puede trabajar
-      sesion.end();
-      throw new Error('este navegador abre la cámara, pero no muestra botones encima. Actualiza Chrome');
+    try {
+      if (!sesion.domOverlayState) throw new Error('este navegador abre la cámara, pero no muestra botones encima. Actualiza Chrome');
+      gl = gl || canvas.getContext('webgl', { xrCompatible: true, alpha: true });
+      if (!gl) throw new Error('el teléfono no entregó WebGL');
+      if (gl.makeXRCompatible) await gl.makeXRCompatible();
+      if (!prog) prepararGL();
+      sesion.updateRenderState({ baseLayer: new XRWebGLLayer(sesion, gl) });
+      refLocal = await sesion.requestReferenceSpace('local');
+      viewerRef = await sesion.requestReferenceSpace('viewer');
+      fuenteHit = await sesion.requestHitTestSource({ space: viewerRef });
+    } catch (e) {
+      const s = sesion;
+      alSalir = null;
+      if (s) { try { await s.end(); } catch (_) { /* ya terminada */ } }
+      sesion = null; capa.hidden = true;
+      throw e;
     }
     // tocar la pantalla (fuera de los botones) también marca
     sesion.addEventListener('select', () => marcar());
@@ -325,10 +374,18 @@
     sesion.requestAnimationFrame(cuadro);
   }
 
+  // La sesión puede terminar sola (botón Atrás, bloqueo de pantalla, otra app): se guarda lo que se pueda.
   function terminado() {
-    sesion = null; fuenteHit = null; mira = null;
+    let perdida = null;
+    if (pieza && !salirSinGuardar) {
+      pieza.pendiente = null; pieza.vanoPend = null;
+      const algo = pieza.muros.length || pieza.vanos.length || pieza.notas.length || pieza.cotas.length || pieza.muebles.length;
+      if (pieza.muros.length >= 3) { if (!cerrarPieza()) perdida = 'La última pieza no se pudo cerrar y no se guardó.'; }
+      else if (algo) perdida = 'La última pieza tenía menos de 3 muros y no se guardó.';
+    }
+    sesion = null; fuenteHit = null; mira = null; pieza = piezaNueva(); salirSinGuardar = false;
     capa.hidden = true;
-    if (alSalir) alSalir();
+    if (alSalir) alSalir(perdida);
   }
 
   // Botones de la capa: no deben generar además un "select" de WebXR.
@@ -341,8 +398,16 @@
     if (pieza.muros.length && !cerrarPieza()) return;
     aviso('Nueva pieza: marca dos puntos de cada muro');
   };
+  let avisoSalir = 0;
   document.getElementById('ar-salir').onclick = () => {
-    if (pieza.muros.length >= 3 && !pieza.pendiente) cerrarPieza();
+    const algo = pieza.muros.length || pieza.vanos.length || pieza.notas.length || pieza.cotas.length || pieza.muebles.length;
+    if (algo && performance.now() - avisoSalir > 6000) {
+      if (pieza.muros.length >= 3 && !pieza.pendiente && cerrarPieza()) { if (sesion) sesion.end(); return; }
+      avisoSalir = performance.now();
+      aviso('Esta pieza no está completa (' + pieza.muros.length + ' muros). Toca Terminar otra vez para salir sin guardarla');
+      return;
+    }
+    salirSinGuardar = true;
     if (sesion) sesion.end();
   };
 

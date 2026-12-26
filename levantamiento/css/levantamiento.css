@@ -1,7 +1,7 @@
 /* Levantamiento · blanco y negro, minimalista, botones grandes. */
 :root { --tinta: #111; --gris: #777; --linea: #ddd; --fondo: #fff; --suave: #f4f4f4; }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--fondo); color: var(--tinta);
+html, body { overscroll-behavior: none; margin: 0; height: 100%; background: var(--fondo); color: var(--tinta);
   font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 button, input, select { font: inherit; color: inherit; }
 
@@ -29,7 +29,7 @@ button, input, select { font: inherit; color: inherit; }
 .vacio .grande { font-size: 24px; font-weight: 600; color: var(--tinta); }
 .lienzo { flex: 1; min-height: 0; position: relative; }
 .lienzo[hidden] { display: none; }
-#svg { width: 100%; height: 100%; display: block; touch-action: manipulation; }
+#svg { width: 100%; height: 100%; display: block; touch-action: none; }
 
 #svg .grilla line { stroke: #eee; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #svg .relleno { fill: #fafafa; stroke: none; cursor: pointer; }
@@ -117,3 +117,7 @@ dialog .nota { color: var(--gris); font-size: 14px; }
 }
 
 body.con-panel .pie { display: none; }
+.panel .alerta { color: #a10000; }
+#svg .cota.choca { fill: #a10000; }
+.herr { min-height: 40px; }
+.panel .cerrar { min-width: 44px; min-height: 44px; }

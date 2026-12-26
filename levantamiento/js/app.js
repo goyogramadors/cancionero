@@ -56,6 +56,7 @@
       return;
     }
     D.borrarTodo(); P.cerrarPanel(); P.dibujar();
+    menu.hidden = true; delete $('m-borrar').dataset.ok; $('m-borrar').textContent = 'Borrar todo el levantamiento';
   };
   $('m-ayuda').onclick = () => $('ayuda').showModal();
   // que el clic en "borrar" no cierre el menú antes de confirmar
@@ -92,7 +93,7 @@
 
   $('b-ar').onclick = async () => {
     try {
-      await LV.ar.iniciar(() => { document.body.classList.remove('en-ar'); P.dibujar(); });
+      await LV.ar.iniciar(perdida => { document.body.classList.remove('en-ar'); P.dibujar(); if (perdida) alertaSuave(perdida); });
       document.body.classList.add('en-ar');
     } catch (e) {
       const msg = (e && e.name === 'NotSupportedError') ? 'Tu teléfono no permitió abrir la realidad aumentada (¿falta ARCore o el permiso de cámara?).'
@@ -104,6 +105,7 @@
 
   P.dibujar();
   comprobarAR();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   if (!localStorage.getItem('levantamiento.vioAyuda')) {
     localStorage.setItem('levantamiento.vioAyuda', '1');
     $('ayuda').showModal();

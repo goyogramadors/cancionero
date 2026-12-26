@@ -63,8 +63,10 @@
       rectos: true, altura: null, alturaOrigen: null
     }, r));
     if (rec.ar.length >= 3 && geo.area(rec.ar) < 0) {   // siempre antihorario
+      const n = rec.ar.length, viejas = rec.medidas || [];
       rec.ar.reverse();
-      rec.medidas = [];
+      // al invertir, el lado i nuevo es el lado (n-2-i) viejo
+      rec.medidas = rec.ar.map((_, i) => viejas[(n - 2 - i + 2 * n) % n] || null);
     }
     rec.medidas = rec.ar.map((_, i) => rec.medidas[i] || null);
     estado.recintos.push(rec);
@@ -139,6 +141,22 @@
     const w = e.ancho / 2, f = e.fondo / 2;
     const esq = [[-w, -f], [w, -f], [w, f], [-w, f]].map(([x, y]) => [c[0] + ux[0] * x + uy[0] * y, c[1] + ux[1] * x + uy[1] * y]);
     return { centro: c, esquinas: esq, giro: ang * 180 / Math.PI };
+  }
+
+  // Medidas de huincha que no calzan con el plano ajustado (no se pueden cumplir todas a la vez).
+  function conflictos(rec) {
+    const pts = ajustado(rec), n = pts.length, out = [];
+    rec.medidas.forEach((m, i) => {
+      if (!m) return;
+      const L = geo.dist(pts[i], pts[(i + 1) % n]);
+      if (Math.abs(L - m) > 0.02) out.push({ que: 'lado ' + (i + 1), medida: m, plano: L });
+    });
+    rec.cotas.forEach((c, k) => {
+      if (!c.valor || c.ai == null || c.bi == null) return;
+      const L = geo.dist(pts[c.ai], pts[c.bi]);
+      if (Math.abs(L - c.valor) > 0.02) out.push({ que: 'cota ' + (k + 1), medida: c.valor, plano: L });
+    });
+    return out;
   }
 
   /* ----- Exportación ----- */
@@ -271,6 +289,6 @@
   LV.datos = {
     get estado() { return estado; }, guardar, borrarTodo, agregarRecinto, ajustado, colocacion,
     aPlanta, dePlanta, enPlanta, posVano, extremosCota, mueblePlanta, exportar, importar, ejemplo,
-    DEF, MUEBLES, ALTURA_SUPUESTA, nuevoId
+    DEF, MUEBLES, ALTURA_SUPUESTA, nuevoId, conflictos
   };
 })(window.LV);
