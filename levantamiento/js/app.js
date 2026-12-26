@@ -78,7 +78,8 @@
     if (!window.isSecureContext) return 'La cámara necesita abrir esta página por https.';
     if (/iPhone|iPad/i.test(ua)) return 'En iPhone el navegador no ofrece esta realidad aumentada. Usa «Dibujar con huincha».';
     if (esAndroid && !esChrome) return 'Abre esta página en <b>Chrome</b>: este navegador no ofrece realidad aumentada. Mientras, puedes usar «Dibujar con huincha».';
-    if (esAndroid) return `Tu teléfono no reconoce la realidad aumentada. Instala o actualiza <a href="${ENLACE_ARCORE}" target="_blank" rel="noopener">Servicios de Google Play para RA</a> y vuelve a abrir la página. Si tu modelo no es compatible con ARCore, usa «Dibujar con huincha».`;
+    if (esAndroid) return `Esta ventana no ofrece realidad aumentada. Si la página se abrió dentro de otra app, <a href="${'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end'}">ábrela en la app Chrome</a>. Si ya estás en Chrome:`
+      + ` tu teléfono no reconoce la realidad aumentada. Instala o actualiza <a href="${ENLACE_ARCORE}" target="_blank" rel="noopener">Servicios de Google Play para RA</a> y vuelve a abrir la página. Si tu modelo no es compatible con ARCore, usa «Dibujar con huincha».`;
     return 'En el computador puedes revisar y corregir el plano. Para levantar, abre esta página en Chrome en un Android con ARCore.';
   }
 
@@ -91,17 +92,35 @@
     a.innerHTML = motivoSinAR();
   }
 
+  // Abre esta misma página en la app Chrome (no en la ventana que otra app abre por encima).
+  const ABRIR_EN_CHROME = 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(location.href) + ';end';
+  function ayudaCamara(motivo) {
+    const pasos = esAndroid
+      ? `<br>Prueba: <a href="${ABRIR_EN_CHROME}">abrir en la app Chrome</a> (si esta página se abrió dentro de otra app) · <a href="${ENLACE_ARCORE}" target="_blank" rel="noopener">instalar o actualizar Servicios de Google Play para RA</a> · dar permiso de cámara a Chrome. Mientras, puedes usar «Dibujar con huincha».`
+      : '';
+    const a = $('aviso-ar');
+    clearTimeout(alertaSuave.t);
+    a.innerHTML = motivo + pasos; a.hidden = false;
+  }
+
   $('b-ar').onclick = async () => {
+    const b = $('b-ar'), texto = b.textContent;
+    b.disabled = true; b.textContent = 'Abriendo la cámara…';
     try {
       await LV.ar.iniciar(perdida => { document.body.classList.remove('en-ar'); P.dibujar(); if (perdida) alertaSuave(perdida); });
       document.body.classList.add('en-ar');
     } catch (e) {
-      const msg = (e && e.name === 'NotSupportedError') ? 'Tu teléfono no permitió abrir la realidad aumentada (¿falta ARCore o el permiso de cámara?).'
-        : (e && e.name === 'NotAllowedError') ? 'Chrome no tiene permiso para usar la cámara: dalo en los ajustes del sitio y vuelve a intentar.'
-        : 'No se pudo abrir la cámara: ' + (e.message || e);
-      alertaSuave(msg);
+      const n = e && e.name;
+      ayudaCamara(n === 'TimeoutError' ? 'La cámara no abrió.'
+        : n === 'NotSupportedError' ? 'El teléfono no permitió abrir la realidad aumentada.'
+        : n === 'NotAllowedError' || n === 'SecurityError' ? 'Chrome no tiene permiso para la cámara o la realidad aumentada en esta ventana.'
+        : 'No se pudo abrir la cámara: ' + esc(e && e.message || String(e)) + '.');
+    } finally {
+      b.disabled = false; b.textContent = texto;
     }
   };
+
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   P.dibujar();
   comprobarAR();
