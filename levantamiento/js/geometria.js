@@ -72,11 +72,13 @@ window.LV = window.LV || {};
   /* Ajuste por mínimos cuadrados.
    * - Cada vértice tiende a quedarse donde lo midió la cámara (σ ≈ 5 cm).
    * - Cada lado con medida de huincha tiende a ese largo (σ ≈ 5 mm).
+   * - Cada cota de huincha entre dos vértices (por ejemplo una diagonal) también.
    * - Con ángulos rectos, cada esquina que la cámara vio entre 75° y 105° tiende a 90°.
    * Devuelve los vértices ajustados. */
   const SIGMA_AR = 0.05, SIGMA_HUINCHA = 0.005, SIGMA_RECTO = 0.005;
 
-  function ajustar(ptsAR, medidas, rectos) {
+  function ajustar(ptsAR, medidas, rectos, extras) {
+    extras = (extras || []).filter(e => e.valor > 0 && e.i !== e.j && e.i < ptsAR.length && e.j < ptsAR.length);
     const n = ptsAR.length;
     if (n < 3) return ptsAR.map(p => p.slice());
     const esquinas = [];
@@ -100,6 +102,7 @@ window.LV = window.LV || {};
         const m = medidas[i];
         if (m > 0) r.push((dist(Q(i), Q(i + 1)) - m) / SIGMA_HUINCHA);
       }
+      for (const e of extras) r.push((dist(Q(e.i), Q(e.j)) - e.valor) / SIGMA_HUINCHA);   // diagonales y otras cotas entre vértices
       for (const i of esquinas) {
         const c = Q(i), p = Q(i - 1 + n), q = Q(i + 1);
         const ax = p[0] - c[0], ay = p[1] - c[1], bx = q[0] - c[0], by = q[1] - c[1];

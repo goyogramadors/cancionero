@@ -26,7 +26,7 @@
     try { return await navigator.xr.isSessionSupported('immersive-ar'); } catch (e) { return false; }
   };
 
-  function piezaNueva() { return { muros: [], pendiente: null, altura: null, vanos: [], vanoPend: null }; }
+  function piezaNueva() { return { muros: [], pendiente: null, altura: null, vanos: [], vanoPend: null, notas: [], cotas: [], muebles: [] }; }
 
   function pisoY() {
     if (!pisosY.length) return null;
@@ -82,6 +82,31 @@
       if (h < 1.5 || h > 8) { aviso('Esa altura no parece un cielo (' + h.toFixed(2) + ' m)'); return; }
       pieza.altura = h;
       aviso('Altura ' + h.toFixed(2).replace('.', ',') + ' m');
+    } else if (modo === 'nota') {
+      pieza.notas.push({ id: D.nuevoId('n'), texto: '', p: plano(mira.pos) });
+      aviso(`Nota ${pieza.notas.length} marcada: el texto lo escribes después en el plano`);
+    } else if (modo === 'cota' || modo === 'mueble') {   // dos puntos
+      if (!pieza.vanoPend) { pieza.vanoPend = { tipo: modo, p: mira.pos.slice() }; aviso(modo === 'cota' ? 'Ahora el otro extremo' : 'Ahora la esquina opuesta del mueble'); return; }
+      const a = plano(pieza.vanoPend.p), b = plano(mira.pos);
+      pieza.vanoPend = null;
+      if (geo.dist(a, b) < 0.05) { aviso('Los dos puntos quedaron muy juntos'); return; }
+      if (modo === 'cota') {
+        pieza.cotas.push({ id: D.nuevoId('c'), a, b, ai: null, bi: null, valor: null, texto: '' });
+        aviso('Cota de ' + geo.dist(a, b).toFixed(2).replace('.', ',') + ' m');
+      } else {
+        // rectángulo alineado con el muro marcado más cercano
+        const c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        let ang = 0, dmin = Infinity;
+        for (const m of pieza.muros) {
+          const l = lineaDe(m), d = geo.proyectarEnBorde([l.a, l.b], c);
+          if (d && d.d < dmin) { dmin = d.d; ang = Math.atan2(l.b[1] - l.a[1], l.b[0] - l.a[0]); }
+        }
+        const ux = [Math.cos(ang), Math.sin(ang)], uy = [-Math.sin(ang), Math.cos(ang)];
+        const d = [b[0] - a[0], b[1] - a[1]];
+        const ancho = Math.abs(d[0] * ux[0] + d[1] * ux[1]), fondo = Math.abs(d[0] * uy[0] + d[1] * uy[1]);
+        pieza.muebles.push({ id: D.nuevoId('e'), tipo: 'mueble', c, ancho: Math.max(0.1, ancho), fondo: Math.max(0.1, fondo), ang });
+        aviso('Mueble de ' + ancho.toFixed(2).replace('.', ',') + ' × ' + fondo.toFixed(2).replace('.', ',') + ' m: elige qué es en el plano');
+      }
     } else {                                    // puerta o ventana: dos puntos, uno por borde
       if (!pieza.vanoPend) { pieza.vanoPend = { tipo: modo, p: mira.pos.slice() }; aviso('Ahora el otro borde del vano'); }
       else {
@@ -93,8 +118,9 @@
   }
 
   function deshacer() {
+    const lista = { puerta: pieza.vanos, ventana: pieza.vanos, nota: pieza.notas, cota: pieza.cotas, mueble: pieza.muebles }[modo];
     if (pieza.vanoPend) pieza.vanoPend = null;
-    else if (modo !== 'muro' && pieza.vanos.length) pieza.vanos.pop();
+    else if (lista && lista.length) lista.pop();
     else if (pieza.pendiente) pieza.pendiente = null;
     else if (pieza.muros.length) pieza.muros.pop();
     else if (pieza.vanos.length) pieza.vanos.pop();
@@ -118,6 +144,9 @@
       const d = D.DEF[v.tipo];
       rec.vanos.push({ tipo: v.tipo, arista, t: t0, ancho: Math.max(0.3, Math.min(L, t1 - t0)), antepecho: d.antepecho, alto: d.alto });
     }
+    rec.notas.push(...pieza.notas);
+    rec.cotas.push(...pieza.cotas);
+    rec.elementos.push(...pieza.muebles);
     D.guardar();
     cerradas.push({ pts, y: pisoY() ?? 0, h: pieza.altura || D.ALTURA_SUPUESTA });
     pieza = piezaNueva();
@@ -137,7 +166,10 @@
       muro: 'Marca dos puntos de cada muro, donde se vea. Da la vuelta a la pieza en orden',
       altura: 'Apunta al muro, justo bajo la línea del cielo, y marca',
       puerta: 'Marca un borde de la puerta y después el otro',
-      ventana: 'Marca un borde de la ventana y después el otro'
+      ventana: 'Marca un borde de la ventana y después el otro',
+      mueble: 'Marca dos esquinas opuestas del mueble (encima o al pie)',
+      nota: 'Apunta y marca: queda una nota en ese lugar',
+      cota: 'Marca los dos extremos de lo que quieres medir'
     };
     aviso(txt[m]);
   }
@@ -192,6 +224,16 @@
     const vv = [];
     for (const x of pieza.vanos) { vv.push(...x.a, ...x.b); poste(x.a, 0.4, vv); poste(x.b, 0.4, vv); }
     lineas(vv, [0.4, 0.8, 1, 1], gl.LINES);
+    // muebles, cotas y notas
+    const y1 = y0 + 0.02, mv = [];
+    for (const e of pieza.muebles) {
+      const ux = [Math.cos(e.ang), Math.sin(e.ang)], uy = [-Math.sin(e.ang), Math.cos(e.ang)];
+      const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => [e.c[0] + (ux[0] * sx * e.ancho + uy[0] * sy * e.fondo) / 2, e.c[1] + (ux[1] * sx * e.ancho + uy[1] * sy * e.fondo) / 2]);
+      for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; mv.push(a[0], y1, -a[1], b[0], y1, -b[1]); }
+    }
+    for (const c of pieza.cotas) mv.push(c.a[0], y1, -c.a[1], c.b[0], y1, -c.b[1]);
+    for (const n of pieza.notas) mv.push(n.p[0], y0, -n.p[1], n.p[0], y0 + 0.5, -n.p[1]);
+    lineas(mv, [1, 0.5, 0.9, 1], gl.LINES);
     // punto pendiente y línea elástica hasta la mira
     const pend = pieza.pendiente || (pieza.vanoPend && pieza.vanoPend.p);
     if (pend && mira) lineas([...pend, ...mira.pos], AM, gl.LINES);
@@ -273,6 +315,10 @@
     const viewer = await sesion.requestReferenceSpace('viewer');
     fuenteHit = await sesion.requestHitTestSource({ space: viewer });
     sesion.addEventListener('end', terminado);
+    if (!sesion.domOverlayState) {   // sin capa de botones no se puede trabajar
+      sesion.end();
+      throw new Error('este navegador abre la cámara, pero no muestra botones encima. Actualiza Chrome');
+    }
     // tocar la pantalla (fuera de los botones) también marca
     sesion.addEventListener('select', () => marcar());
     elegirModo('muro');

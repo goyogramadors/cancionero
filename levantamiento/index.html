@@ -17,7 +17,7 @@
   <header class="barra">
     <h1><img src="icono.svg" alt="" width="28" height="28">Levantamiento</h1>
     <div class="der">
-      <button class="btn" id="b-exportar">Exportar JSON</button>
+      <button class="btn" id="b-exportar">Exportar</button>
       <button class="btn icono" id="b-menu" aria-label="Más opciones" title="Más opciones">⋯</button>
     </div>
   </header>
@@ -28,12 +28,23 @@
     <button id="m-borrar">Borrar todo el levantamiento</button>
     <button id="m-ayuda">Cómo se usa</button>
   </div>
+  <div id="menu-exportar" class="menu" hidden>
+    <button id="x-archiblocks">Para Archiblocks (.json)</button>
+    <button id="x-levantamiento">Levantamiento completo (.json)</button>
+  </div>
   <input type="file" id="archivo" accept=".json,application/json" hidden>
 
   <section id="vacio" class="vacio" hidden>
     <p class="grande">Levanta una pieza con la cámara.</p>
     <p>Marca dos puntos de cada muro, donde se vea (no hace falta ver las esquinas si hay muebles), la altura del cielo y los bordes de puertas y ventanas. Después corriges con medidas de huincha y exportas el plano. No se graba video ni fotos.</p>
   </section>
+
+  <div id="herramientas" class="herramientas" hidden>
+    <button class="herr" data-modo="nota" aria-pressed="false">+ Nota</button>
+    <button class="herr" data-modo="cota" aria-pressed="false">+ Cota</button>
+    <button class="herr" data-modo="mueble" aria-pressed="false">+ Mueble</button>
+    <span id="ayuda-modo" class="ayuda-modo"></span>
+  </div>
 
   <div id="lienzo" class="lienzo">
     <svg id="svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Plano del levantamiento"></svg>
@@ -42,7 +53,10 @@
   <section id="panel" class="panel" hidden></section>
 
   <footer class="pie">
-    <button class="btn primario grande" id="b-ar">Levantar con la cámara</button>
+    <div class="pie-botones">
+      <button class="btn primario grande" id="b-ar">Levantar con la cámara</button>
+      <button class="btn grande secundario" id="b-huincha">Dibujar con huincha</button>
+    </div>
     <p id="aviso-ar" class="aviso" hidden></p>
   </footer>
 </main>
@@ -60,6 +74,11 @@
       <button class="ar-btn" data-modo="altura">Altura</button>
       <button class="ar-btn" data-modo="puerta">Puerta</button>
       <button class="ar-btn" data-modo="ventana">Ventana</button>
+    </div>
+    <div class="ar-fila">
+      <button class="ar-btn" data-modo="mueble">Mueble</button>
+      <button class="ar-btn" data-modo="cota">Cota</button>
+      <button class="ar-btn" data-modo="nota">Nota</button>
     </div>
     <div class="ar-fila">
       <button class="ar-btn" id="ar-deshacer">Deshacer</button>
@@ -80,9 +99,12 @@
     <li><b>Muros:</b> por cada muro marca <b>dos puntos</b> donde se vea, lo más separados posible: al pie del muro, en el piso, o sobre el muro mismo, por encima de los muebles. Las esquinas salen solas al cruzar cada muro con el siguiente, aunque estén tapadas. Ve en orden, dando la vuelta a la pieza. Al final, <b>Cerrar pieza</b>.</li>
     <li><b>Altura:</b> apunta a la línea donde el muro se junta con el cielo y toca <b>Marcar</b>. Si el teléfono no reconoce el muro, la escribes después en el plano.</li>
     <li><b>Puerta o ventana:</b> marca en el piso, al pie de cada borde del vano, los dos puntos. Se pegan solos al muro más cercano.</li>
+    <li><b>Mueble:</b> marca dos esquinas opuestas (encima del mueble o al pie). <b>Cota:</b> los dos extremos de lo que quieras medir. <b>Nota:</b> un punto; el texto lo escribes después.</li>
     <li><b>Nueva pieza</b> sigue en la misma sesión, así las piezas quedan bien ubicadas entre sí. Pasa por la puerta sin cerrar la cámara.</li>
+    <li><b>Sin cámara</b> (teléfonos sin ARCore, o si prefieres): <b>Dibujar con huincha</b> arma la pieza con el largo de cada lado y el giro en cada esquina.</li>
+    <li>En el plano, <b>+ Nota</b>, <b>+ Cota</b> y <b>+ Mueble</b> (WC, mesa, cama, clóset…) se ponen tocando donde van; muebles y notas se mueven arrastrándolos. Una cota de esquina a esquina, por ejemplo una diagonal, con su medida de huincha también endereza el plano.</li>
     <li>En el <b>plano</b>, toca un lado para escribir su medida de huincha. Con <b>ángulos rectos</b> activado, las esquinas cercanas a 90° se enderezan. El plano se ajusta solo.</li>
-    <li><b>Exportar JSON</b> descarga el levantamiento para Archiblocks.</li>
+    <li><b>Exportar</b>: <b>para Archiblocks</b> (se abre en Archiblocks con «Abrir modelo (.json)») o el <b>levantamiento</b> completo, con notas y muebles, para volver a abrirlo aquí.</li>
   </ol>
   <p class="nota">No se graba video ni fotos: sólo se guardan los puntos marcados, así el archivo pesa unos pocos KB. La cámara mide con un error de unos pocos centímetros por pieza. Las medidas de huincha mandan sobre las de la cámara. Es un levantamiento para dibujar, no uno certificado.</p>
   <form method="dialog"><button class="btn primario">Entendido</button></form>
@@ -93,6 +115,7 @@
 <script src="js/geometria.js"></script>
 <script src="js/datos.js"></script>
 <script src="js/plano.js"></script>
+<script src="js/archiblocks.js"></script>
 <script src="js/ar.js"></script>
 <script src="js/app.js"></script>
 </body>
