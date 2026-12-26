@@ -1,0 +1,304 @@
+/* Levantamiento · captura con la cámara en realidad aumentada (WebXR + ARCore en Chrome Android).
+ *
+ * La pieza se marca por MUROS, no por esquinas: por cada muro se marcan dos puntos donde se vea
+ * (al pie del muro, en el piso, o sobre el muro mismo, por encima de los muebles). Las esquinas
+ * salen de cruzar cada muro con el siguiente, así que una esquina tapada por un mueble no importa.
+ * No se graba video ni fotos: sólo se guardan los puntos marcados. */
+(function (LV) {
+  'use strict';
+  const D = LV.datos, geo = LV.geo;
+  const capa = document.getElementById('capa-ar');
+  const canvas = document.getElementById('gl');
+  const $estado = document.getElementById('ar-estado');
+  const $medida = document.getElementById('ar-medida');
+
+  let sesion = null, gl = null, refLocal = null, fuenteHit = null, prog = null, buf = null;
+  let modo = 'muro';
+  let mira = null;          // último impacto: {pos:[x,y,z], normal:[x,y,z], horizontal, matriz}
+  let pisosY = [];          // alturas de superficies horizontales vistas (para estimar el piso)
+  let sesionId = null;
+  let pieza = null;         // pieza en curso: {muros:[[p,q]...], pendiente, altura, vanos:[], vanoPend}
+  let cerradas = [];        // piezas cerradas en esta sesión (para dibujarlas): {pts, y, h}
+  let alSalir = null;
+
+  const soportado = async () => {
+    if (!navigator.xr || !window.isSecureContext) return false;
+    try { return await navigator.xr.isSessionSupported('immersive-ar'); } catch (e) { return false; }
+  };
+
+  function piezaNueva() { return { muros: [], pendiente: null, altura: null, vanos: [], vanoPend: null }; }
+
+  function pisoY() {
+    if (!pisosY.length) return null;
+    const s = pisosY.slice().sort((a, b) => a - b);
+    return s[Math.floor(s.length * 0.1)];
+  }
+  const plano = p => [p[0], -p[2]];
+
+  /* ---------- geometría de la pieza en curso ---------- */
+  function lineaDe(m) { const a = plano(m[0]), b = plano(m[1]); return { a, b }; }
+  function cruce(l1, l2) {
+    const d1 = [l1.b[0] - l1.a[0], l1.b[1] - l1.a[1]], d2 = [l2.b[0] - l2.a[0], l2.b[1] - l2.a[1]];
+    const den = d1[0] * d2[1] - d1[1] * d2[0];
+    const n1 = Math.hypot(...d1), n2 = Math.hypot(...d2);
+    if (!n1 || !n2 || Math.abs(den) / (n1 * n2) < Math.sin(10 * Math.PI / 180)) {
+      return [(l1.b[0] + l2.a[0]) / 2, (l1.b[1] + l2.a[1]) / 2];   // casi paralelos: punto medio
+    }
+    const t = ((l2.a[0] - l1.a[0]) * d2[1] - (l2.a[1] - l1.a[1]) * d2[0]) / den;
+    return [l1.a[0] + d1[0] * t, l1.a[1] + d1[1] * t];
+  }
+  // Vértice i = cruce del muro i-1 con el muro i. Lado i (vértice i → i+1) va sobre el muro i.
+  function poligono(muros, cerrado) {
+    const L = muros.map(lineaDe), n = L.length;
+    if (n < 2) return L.length ? [L[0].a, L[0].b] : [];
+    const pts = [];
+    if (cerrado) { for (let i = 0; i < n; i++) pts.push(cruce(L[(i - 1 + n) % n], L[i])); }
+    else {
+      pts.push(L[0].a);
+      for (let i = 1; i < n; i++) pts.push(cruce(L[i - 1], L[i]));
+      pts.push(L[n - 1].b);
+    }
+    return pts;
+  }
+
+  /* ---------- acciones ---------- */
+  function marcar() {
+    if (!mira) { aviso('Todavía no reconozco la superficie: mueve el teléfono despacio'); return; }
+    const y0 = pisoY();
+    if (modo === 'muro') {
+      const enPiso = mira.horizontal && y0 != null && Math.abs(mira.pos[1] - y0) < 0.12;
+      if (mira.horizontal && !enPiso) { aviso('Eso parece un mueble: marca el pie del muro o el muro mismo'); return; }
+      if (!pieza.pendiente) { pieza.pendiente = mira.pos.slice(); aviso('Ahora otro punto del mismo muro, lo más lejos posible'); }
+      else {
+        if (geo.dist(plano(pieza.pendiente), plano(mira.pos)) < 0.25) { aviso('Separa más los dos puntos del muro (al menos 25 cm)'); return; }
+        pieza.muros.push([pieza.pendiente, mira.pos.slice()]);
+        pieza.pendiente = null;
+        aviso(`Muro ${pieza.muros.length} listo. Sigue con el muro de al lado` + (pieza.muros.length >= 3 ? ', o Cerrar pieza' : ''));
+      }
+    } else if (modo === 'altura') {
+      if (y0 == null) { aviso('Primero apunta al piso un momento'); return; }
+      if (mira.horizontal && mira.normal[1] > 0) { aviso('Apunta al muro, justo bajo la línea del cielo'); return; }
+      const h = mira.pos[1] - y0;
+      if (h < 1.5 || h > 8) { aviso('Esa altura no parece un cielo (' + h.toFixed(2) + ' m)'); return; }
+      pieza.altura = h;
+      aviso('Altura ' + h.toFixed(2).replace('.', ',') + ' m');
+    } else {                                    // puerta o ventana: dos puntos, uno por borde
+      if (!pieza.vanoPend) { pieza.vanoPend = { tipo: modo, p: mira.pos.slice() }; aviso('Ahora el otro borde del vano'); }
+      else {
+        pieza.vanos.push({ tipo: pieza.vanoPend.tipo, a: pieza.vanoPend.p, b: mira.pos.slice() });
+        pieza.vanoPend = null;
+        aviso((modo === 'puerta' ? 'Puerta' : 'Ventana') + ' marcada');
+      }
+    }
+  }
+
+  function deshacer() {
+    if (pieza.vanoPend) pieza.vanoPend = null;
+    else if (modo !== 'muro' && pieza.vanos.length) pieza.vanos.pop();
+    else if (pieza.pendiente) pieza.pendiente = null;
+    else if (pieza.muros.length) pieza.muros.pop();
+    else if (pieza.vanos.length) pieza.vanos.pop();
+    aviso('Deshecho');
+  }
+
+  // Cierra la pieza en curso y la guarda. Devuelve true si se guardó.
+  function cerrarPieza() {
+    if (pieza.pendiente) { aviso('Falta el segundo punto del último muro'); return false; }
+    if (pieza.muros.length < 3) { aviso('Marca al menos 3 muros'); return false; }
+    let pts = poligono(pieza.muros, true);
+    if (Math.abs(geo.area(pts)) < 0.5) { aviso('La pieza salió muy chica: revisa el orden de los muros'); return false; }
+    const rec = D.agregarRecinto({ sesion: sesionId, ar: pts, altura: pieza.altura, alturaOrigen: pieza.altura ? 'camara' : null });
+    pts = rec.ar;   // puede haberse invertido para quedar antihoraria
+    for (const v of pieza.vanos) {
+      const a = geo.proyectarEnBorde(pts, plano(v.a)), b = geo.proyectarEnBorde(pts, plano(v.b));
+      const arista = a.arista;
+      const L = geo.dist(pts[arista], pts[(arista + 1) % pts.length]);
+      const tb = b.arista === arista ? b.t : (geo.proyectarEnBorde([pts[arista], pts[(arista + 1) % pts.length]], plano(v.b)).t);
+      const t0 = Math.min(a.t, tb), t1 = Math.max(a.t, tb);
+      const d = D.DEF[v.tipo];
+      rec.vanos.push({ tipo: v.tipo, arista, t: t0, ancho: Math.max(0.3, Math.min(L, t1 - t0)), antepecho: d.antepecho, alto: d.alto });
+    }
+    D.guardar();
+    cerradas.push({ pts, y: pisoY() ?? 0, h: pieza.altura || D.ALTURA_SUPUESTA });
+    pieza = piezaNueva();
+    elegirModo('muro');
+    aviso(`${rec.nombre} guardada (${Math.abs(geo.area(pts)).toFixed(1).replace('.', ',')} m²). Nueva pieza o Terminar`);
+    return true;
+  }
+
+  let avisoHasta = 0;
+  function aviso(t) { $estado.textContent = t; avisoHasta = performance.now() + 3500; }
+
+  function elegirModo(m) {
+    modo = m;
+    capa.querySelectorAll('[data-modo]').forEach(b => b.setAttribute('aria-pressed', b.dataset.modo === m ? 'true' : 'false'));
+    pieza.vanoPend = null;
+    const txt = {
+      muro: 'Marca dos puntos de cada muro, donde se vea. Da la vuelta a la pieza en orden',
+      altura: 'Apunta al muro, justo bajo la línea del cielo, y marca',
+      puerta: 'Marca un borde de la puerta y después el otro',
+      ventana: 'Marca un borde de la ventana y después el otro'
+    };
+    aviso(txt[m]);
+  }
+
+  /* ---------- WebGL mínimo: líneas de color ---------- */
+  function prepararGL() {
+    const vs = 'attribute vec3 p; uniform mat4 P, V, M; void main(){ gl_Position = P*V*M*vec4(p,1.0); }';
+    const fs = 'precision mediump float; uniform vec4 c; void main(){ gl_FragColor = c; }';
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+    prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(prog);
+    buf = gl.createBuffer();
+  }
+  const I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  function lineas(vertices, color, modoGL, M) {
+    if (!vertices.length) return;
+    gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'M'), false, M || I4);
+    gl.uniform4fv(gl.getUniformLocation(prog, 'c'), color);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.DYNAMIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'p');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(modoGL, 0, vertices.length / 3);
+  }
+  const CIRCULO = (() => { const v = []; for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2; v.push(Math.cos(a) * 0.08, 0, Math.sin(a) * 0.08); } return v; })();
+  const CRUZ = [-0.03, 0, 0, 0.03, 0, 0, 0, 0, -0.03, 0, 0, 0.03];
+  function poste(p, alto, out) { out.push(p[0], p[1], p[2], p[0], p[1] + alto, p[2]); }
+
+  function dibujarEscena() {
+    const y0 = pisoY() ?? (mira ? mira.pos[1] : 0);
+    const BL = [1, 1, 1, 1], AM = [1, 0.85, 0.1, 1], VE = [0.2, 1, 0.5, 1], GR = [1, 1, 1, 0.5];
+    // piezas ya cerradas: contorno en el piso y en el cielo
+    for (const c of cerradas) {
+      const v = [];
+      c.pts.forEach(p => v.push(p[0], c.y, -p[1]));
+      lineas(v, VE, gl.LINE_LOOP);
+      const w = []; c.pts.forEach(p => w.push(p[0], c.y + c.h, -p[1])); lineas(w, GR, gl.LINE_LOOP);
+    }
+    // muros marcados de la pieza en curso
+    const seg = [];
+    for (const m of pieza.muros) { seg.push(...m[0], ...m[1]); poste(m[0], 0.15, seg); poste(m[1], 0.15, seg); }
+    lineas(seg, BL, gl.LINES);
+    // contorno estimado en el piso
+    if (pieza.muros.length >= 2) {
+      const pts = poligono(pieza.muros, false), v = [];
+      pts.forEach(p => v.push(p[0], y0, -p[1]));
+      lineas(v, AM, gl.LINE_STRIP);
+    }
+    // vanos
+    const vv = [];
+    for (const x of pieza.vanos) { vv.push(...x.a, ...x.b); poste(x.a, 0.4, vv); poste(x.b, 0.4, vv); }
+    lineas(vv, [0.4, 0.8, 1, 1], gl.LINES);
+    // punto pendiente y línea elástica hasta la mira
+    const pend = pieza.pendiente || (pieza.vanoPend && pieza.vanoPend.p);
+    if (pend && mira) lineas([...pend, ...mira.pos], AM, gl.LINES);
+    // mira
+    if (mira) {
+      lineas(CIRCULO, mira.valido ? BL : [1, 0.3, 0.3, 1], gl.LINE_LOOP, mira.matriz);
+      lineas(CRUZ, BL, gl.LINES, mira.matriz);
+    }
+  }
+
+  function textoMedida() {
+    const y0 = pisoY();
+    if (!mira) return '';
+    if (modo === 'altura' && y0 != null) return 'Altura ' + (mira.pos[1] - y0).toFixed(2).replace('.', ',') + ' m';
+    const pend = pieza.pendiente || (pieza.vanoPend && pieza.vanoPend.p);
+    if (pend) return geo.dist(plano(pend), plano(mira.pos)).toFixed(2).replace('.', ',') + ' m';
+    return pieza.muros.length ? `${pieza.muros.length} muro${pieza.muros.length > 1 ? 's' : ''}` : '';
+  }
+
+  function cuadro(t, frame) {
+    if (!sesion) return;
+    sesion.requestAnimationFrame(cuadro);
+    const pose = frame.getViewerPose(refLocal);
+    const capaGL = sesion.renderState.baseLayer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, capaGL.framebuffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (!pose) return;
+
+    mira = null;
+    const hits = fuenteHit ? frame.getHitTestResults(fuenteHit) : [];
+    if (hits.length) {
+      const hp = hits[0].getPose(refLocal);
+      if (hp) {
+        const m = hp.transform.matrix;
+        const normal = [m[4], m[5], m[6]];            // eje Y de la pose = normal de la superficie
+        const pos = [m[12], m[13], m[14]];
+        const horizontal = Math.abs(normal[1]) > 0.75;
+        if (horizontal && normal[1] > 0) { pisosY.push(pos[1]); if (pisosY.length > 400) pisosY.shift(); }
+        const y0 = pisoY();
+        const valido = modo !== 'muro' || !horizontal || (y0 != null && Math.abs(pos[1] - y0) < 0.12);
+        mira = { pos, normal, horizontal, matriz: m, valido };
+      }
+    }
+
+    gl.useProgram(prog);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    for (const vista of pose.views) {
+      const vp = capaGL.getViewport(vista);
+      gl.viewport(vp.x, vp.y, vp.width, vp.height);
+      gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'P'), false, vista.projectionMatrix);
+      gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'V'), false, vista.transform.inverse.matrix);
+      dibujarEscena();
+    }
+    $medida.textContent = textoMedida();
+    if (performance.now() > avisoHasta && !mira) $estado.textContent = 'Apunta al piso o a un muro y mueve el teléfono despacio';
+  }
+
+  async function iniciar(fin) {
+    alSalir = fin;
+    sesionId = D.nuevoId('s');
+    pieza = piezaNueva(); cerradas = []; pisosY = [];
+    capa.hidden = false;
+    try {
+      sesion = await navigator.xr.requestSession('immersive-ar', {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay', 'anchors'],
+        domOverlay: { root: capa }
+      });
+    } catch (e) {
+      capa.hidden = true;
+      throw e;
+    }
+    gl = canvas.getContext('webgl', { xrCompatible: true, alpha: true });
+    await gl.makeXRCompatible?.();
+    prepararGL();
+    sesion.updateRenderState({ baseLayer: new XRWebGLLayer(sesion, gl) });
+    refLocal = await sesion.requestReferenceSpace('local');
+    const viewer = await sesion.requestReferenceSpace('viewer');
+    fuenteHit = await sesion.requestHitTestSource({ space: viewer });
+    sesion.addEventListener('end', terminado);
+    // tocar la pantalla (fuera de los botones) también marca
+    sesion.addEventListener('select', () => marcar());
+    elegirModo('muro');
+    sesion.requestAnimationFrame(cuadro);
+  }
+
+  function terminado() {
+    sesion = null; fuenteHit = null; mira = null;
+    capa.hidden = true;
+    if (alSalir) alSalir();
+  }
+
+  // Botones de la capa: no deben generar además un "select" de WebXR.
+  capa.addEventListener('beforexrselect', e => e.preventDefault());
+  capa.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click', () => elegirModo(b.dataset.modo)));
+  document.getElementById('ar-marcar').onclick = marcar;
+  document.getElementById('ar-deshacer').onclick = deshacer;
+  document.getElementById('ar-cerrar').onclick = cerrarPieza;
+  document.getElementById('ar-nueva').onclick = () => {
+    if (pieza.muros.length && !cerrarPieza()) return;
+    aviso('Nueva pieza: marca dos puntos de cada muro');
+  };
+  document.getElementById('ar-salir').onclick = () => {
+    if (pieza.muros.length >= 3 && !pieza.pendiente) cerrarPieza();
+    if (sesion) sesion.end();
+  };
+
+  LV.ar = { soportado, iniciar, _poligono: poligono };
+})(window.LV);
