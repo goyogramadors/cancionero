@@ -267,3 +267,16 @@ además baja los modelos (Demucs ~80 MB, Whisper small ~180 MB).
   canción.
 - Todo corre local en tu máquina; nada se envía a servicios externos (salvo la
   descarga desde YouTube y la bajada de modelos la primera vez).
+
+## Mini Estudio: separar instrumentos
+
+El motor también sirve **Mini Estudio** en http://localhost:8765/estudio/ y separa un audio en
+instrumentos con `separar.py` (Demucs `htdemucs_6s`: voz, batería, bajo, guitarra, piano y resto;
+o `htdemucs`, 4 pistas). Desde la app: botón **Separar instrumentos**. A mano:
+
+```
+.venv\Scripts\python separar.py --file cancion.mp3 --modelo 6 --out ..\estudio\separados
+```
+
+Las pistas quedan en `estudio/separados/<id>/` (fuera de git). El modelo de 6 pistas se descarga
+la primera vez que se usa.

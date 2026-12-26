@@ -11,8 +11,8 @@
    - Demo sintética generada al vuelo (sin archivos).
 
    Transporte: dos pistas (voz / música) con ganancia independiente.
-   Tono y velocidad se pre-renderizan con el Worker DSP (WSOLA +
-   remuestreo) y se cachea solo el render vigente (los buffers son
+   Tono y velocidad se pre-renderizan con canta-dsp.js (un Worker por
+   pista, a la vez) y se cachea solo el render vigente (los buffers son
    grandes). Posiciones SIEMPRE en segundos de la canción original;
    el audio renderizado dura D/tempo y se convierte al vuelo.
    ============================================================ */
@@ -31,15 +31,56 @@
     fxNodes: null,
     mineOff: 0,           // s: corrimiento por la latencia de captura
     gains: null, srcs: null,
-    playing: false, t0: 0, posPaused: 0,
+    playing: false, t0: 0, desde: 0, posPaused: 0,
     onEnded: null,
-    worker: null, renderToken: 0
+    workers: {}, renderToken: 0
   };
 
   function ctx() {
     if (!St.ctx) St.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (St.ctx.state === 'suspended') St.ctx.resume();
+    revivir();
     return St.ctx;
+  }
+
+  // Despierta el audio si está detenido. En iPhone una llamada, Siri o cambiar
+  // de app lo dejan 'interrupted' (no 'suspended'), y nadie lo reanuda solo.
+  // resume() puede fallar mientras dura la interrupción: se reintenta después.
+  function revivir() {
+    var c = St.ctx;
+    if (!c || c.state === 'running' || c.state === 'closed') return;
+    var p = c.resume();
+    if (p && p.catch) p.catch(function () {});
+  }
+  var ultIntento = 0;
+  function revivirSiSuena() {
+    if (!St.playing || !St.ctx || St.ctx.state === 'running') return;
+    var ya = Date.now();
+    if (ya - ultIntento < 500) return;   // position() pasa por acá en cada cuadro
+    ultIntento = ya;
+    revivir();
+  }
+  // al volver a la pestaña, o al tocar la pantalla (iOS a veces exige un gesto)
+  function alVolver() { ultIntento = 0; revivirSiSuena(); }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) alVolver(); });
+  window.addEventListener('pageshow', alVolver);
+  document.addEventListener('touchend', alVolver, true);
+  document.addEventListener('click', alVolver, true);
+
+  // Segundos entre que el contexto toca algo y que sale por el parlante, según
+  // el navegador (0 si no lo sabe). Es informativo: position() NO la descuenta,
+  // porque la latencia que calibra el usuario ya la incluye.
+  function latenciaSalida() {
+    var c = St.ctx;
+    if (!c) return 0;
+    if (c.outputLatency > 0) return c.outputLatency + (c.baseLatency || 0);
+    if (c.getOutputTimestamp && c.state === 'running') {
+      var m = c.getOutputTimestamp();
+      if (m && m.contextTime > 0 && m.performanceTime > 0) {
+        var l = c.currentTime - (m.contextTime + (performance.now() - m.performanceTime) / 1000);
+        if (l > 0 && l < 1) return l;
+      }
+    }
+    return c.baseLatency || 0;
   }
 
   /* ================= IndexedDB ================= */
@@ -216,11 +257,18 @@
     return out;
   }
 
-  async function usePackage(json, vocalsBlob, musicBlob) {
+  // Si abres una canción y al tiro otra, gana la última que pediste, no la que
+  // termine de cargar al final.
+  var cargaSeq = 0;
+  function vigente(seq) { if (seq !== cargaSeq) throw new Error('carga reemplazada'); }
+
+  async function usePackage(json, vocalsBlob, musicBlob, seq) {
     // decodificar ANTES de tocar el estado: si falla, la canción anterior queda intacta
     var v = await decodeBlob(vocalsBlob);
     var m = await decodeBlob(musicBlob);
+    vigente(seq);
     stop();
+    St.golpes = null;                              // retiene la música anterior completa
     prepSeq++; pendingResume = null; killWorker(); // invalida renders en vuelo
     St.pkg = json;
     St.buffers = { vocals: v, music: m };
@@ -254,24 +302,30 @@
     } catch (e) { return null; }
   }
 
-  async function loadFromServer(id) {
+  async function loadFromServer(id, seq) {
+    if (seq == null) seq = ++cargaSeq;
+    // un 404 o 502 también trae un "blob": sin revisar, quedaba guardado como audio
+    var audio = function (x) { if (!x.ok) throw new Error('no bajó el audio (' + x.status + ')'); return x.blob(); };
     var base = MEDIA_BASE + id + '/';
     var r = await fetch(base + 'canta.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error('No se encontró el paquete "' + id + '" en ' + MEDIA_BASE);
     var json = await r.json();
     if (!validPkg(json)) throw new Error('El canta.json del paquete "' + id + '" no respeta el contrato.');
     var [v, m] = await Promise.all([
-      fetch(base + json.files.vocals).then(function (x) { return x.blob(); }),
-      fetch(base + json.files.music).then(function (x) { return x.blob(); })
+      fetch(base + json.files.vocals).then(audio),
+      fetch(base + json.files.music).then(audio)
     ]);
+    await usePackage(json, v, m, seq);
+    // se guarda recién ahora, cuando ya se sabe que el audio se puede leer
     idbPut({ id: json.id, json: json, vocals: v, music: m, added: Date.now() }).catch(function () {});
-    return usePackage(json, v, m);
+    return json;
   }
 
   async function loadSaved(id) {
+    var seq = ++cargaSeq;
     var rec = await idbGet(id);
     if (!rec) throw new Error('Paquete no guardado: ' + id);
-    return usePackage(rec.json, rec.vocals, rec.music);
+    return usePackage(rec.json, rec.vocals, rec.music, seq);
   }
 
   // Abre una canción con la versión MÁS NUEVA. Antes se prefería la copia del
@@ -281,6 +335,7 @@
   // canta.json, que es liviano); si no cambió se reusa el audio guardado, y sin
   // red —o si es una carpeta importada que el servidor no tiene— vale la copia.
   async function loadFresh(id) {
+    var seq = ++cargaSeq;
     var rec = null, json = null;
     try { rec = await idbGet(id); } catch (e) {}
     try {
@@ -289,11 +344,12 @@
     } catch (e) { /* sin red: vale la copia */ }
     if (json && validPkg(json)) {
       if (rec && JSON.stringify(rec.json) === JSON.stringify(json)) {
-        return usePackage(rec.json, rec.vocals, rec.music);
+        try { return await usePackage(rec.json, rec.vocals, rec.music, seq); }
+        catch (e) { vigente(seq); }   // copia dañada: se baja de nuevo
       }
-      return loadFromServer(id);
+      return loadFromServer(id, seq);
     }
-    if (rec) return usePackage(rec.json, rec.vocals, rec.music);
+    if (rec) return usePackage(rec.json, rec.vocals, rec.music, seq);
     throw new Error('No se encontró el paquete "' + id + '"');
   }
 
@@ -419,6 +475,7 @@
       return b;
     }
     stop();
+    cargaSeq++; St.golpes = null;
     prepSeq++; pendingResume = null; killWorker();
     St.pkg = json;
     St.buffers = { vocals: toBuffer(voc), music: toBuffer(mus) };
@@ -429,27 +486,36 @@
   function round2(x) { return Math.round(x * 100) / 100; }
 
   /* ================= render tono/velocidad ================= */
+  // Junto a este mismo archivo: el sitio de alumnos vive en otra carpeta y una
+  // ruta relativa a la página no encontraría el Worker
+  var DSP_URL = document.currentScript && document.currentScript.src
+    ? document.currentScript.src.replace(/canta-engine\.js.*$/, 'canta-dsp.js') : 'tools/canta/canta-dsp.js';
   var jobRejects = {}; // id → reject de los trabajos en vuelo (para poder cancelarlos)
-  function getWorker() {
-    if (St.worker) return St.worker;
-    try { St.worker = new Worker('tools/canta/canta-dsp.js'); } catch (e) { St.worker = null; }
-    return St.worker;
+  function getWorker(pista) {
+    if (St.workers[pista]) return St.workers[pista];
+    try { St.workers[pista] = new Worker(DSP_URL); } catch (e) { return null; }
+    return St.workers[pista];
   }
-  // mata el Worker (cancela el trabajo en curso) y rechaza sus promesas pendientes
+  // mata los Workers (cancela el trabajo en curso) y rechaza sus promesas pendientes
   function killWorker() {
-    if (St.worker) { try { St.worker.terminate(); } catch (e) {} St.worker = null; }
+    for (var p in St.workers) { try { St.workers[p].terminate(); } catch (e) {} }
+    St.workers = {};
     var pend = jobRejects; jobRejects = {};
     for (var id in pend) pend[id](new Error('render cancelado'));
   }
-  function renderStem(buffer, tempo, semis, onProgress) {
-    var chans = [];
-    for (var i = 0; i < buffer.numberOfChannels; i++) chans.push(buffer.getChannelData(i).slice());
-    var w = getWorker();
-    if (!w) {
-      // respaldo síncrono (file:// sin Workers): bloquea un momento
-      var out = SB.cantaDsp.processChannels(chans, buffer.sampleRate, tempo, semis, onProgress);
-      return Promise.resolve(toAudioBuffer(out, buffer.sampleRate));
-    }
+  function renderStem(pista, buffer, tempo, semis, onProgress) {
+    var op = { voz: pista === 'vocals' };   // a la voz se le conserva el timbre al cambiar el tono
+    var copiar = function () {
+      var chans = [];
+      for (var i = 0; i < buffer.numberOfChannels; i++) chans.push(buffer.getChannelData(i).slice());
+      return chans;
+    };
+    // respaldo síncrono (file:// sin Workers): bloquea un momento
+    var aMano = function () {
+      return toAudioBuffer(SB.cantaDsp.processChannels(copiar(), buffer.sampleRate, tempo, semis, onProgress, op), buffer.sampleRate);
+    };
+    var w = getWorker(pista);
+    if (!w) return Promise.resolve().then(aMano);
     return new Promise(function (res, rej) {
       var id = 'r' + (++St.renderToken);
       jobRejects[id] = rej;
@@ -460,11 +526,21 @@
         if (m.error) { w.removeEventListener('message', onMsg); delete jobRejects[id]; rej(new Error(m.error)); }
         if (m.done) {
           w.removeEventListener('message', onMsg); delete jobRejects[id];
-          res(toAudioBuffer(m.channels, buffer.sampleRate));
+          // sin memoria para el buffer esto lanza: hay que avisar, no quedar esperando
+          try { res(toAudioBuffer(m.channels, buffer.sampleRate)); } catch (err) { rej(err); }
         }
       };
       w.addEventListener('message', onMsg);
-      w.postMessage({ cmd: 'process', id: id, channels: chans, sampleRate: buffer.sampleRate, tempo: tempo, semis: semis },
+      // Sin esto, si el archivo del Worker no baja, la espera no termina nunca.
+      // Error sin mensaje = no cargó: se hace a mano. Con mensaje = se cayó.
+      w.onerror = function (e) {
+        if (!jobRejects[id]) return;
+        delete jobRejects[id]; delete St.workers[pista];
+        if (e && e.message) { rej(new Error(e.message)); return; }
+        try { res(aMano()); } catch (err) { rej(err); }
+      };
+      var chans = copiar();
+      w.postMessage({ cmd: 'process', id: id, channels: chans, sampleRate: buffer.sampleRate, tempo: tempo, semis: semis, voz: op.voz },
         chans.map(function (c) { return c.buffer; }));
     });
   }
@@ -490,19 +566,24 @@
     var mySeq = ++prepSeq;
     if (St.playing) { var p0 = position(); pause(); pendingResume = { pos: p0 }; }
     St.tempo = tempo; St.semis = semis;
-    if (St.rendered && St.rendered.key === key) { resumeIfPending(); return; }
+    if (St.rendered && St.rendered.key === key) { killWorker(); resumeIfPending(); return; }
+    killWorker(); // cancela el trabajo viejo: solo importa el último cambio
     var vocals, music;
     if (semis === 0 && tempo === 1) {
       vocals = St.buffers.vocals; music = St.buffers.music;
     } else {
-      killWorker(); // cancela el trabajo viejo: solo importa el último cambio
       // soltar el render anterior para que el GC libere memoria durante el nuevo
       if (St.rendered && St.rendered.key !== '0|1') St.rendered = null;
       try {
-        vocals = await renderStem(St.buffers.vocals, tempo, semis, function (p) { if (onProgress) onProgress(p * 0.5); });
+        // las dos pistas a la vez, cada una en su núcleo
+        var pv = 0, pm = 0, avisa = function () { if (onProgress) onProgress((pv + pm) / 2); };
+        var par = await Promise.all([
+          renderStem('vocals', St.buffers.vocals, tempo, semis, function (p) { pv = p; avisa(); }),
+          renderStem('music', St.buffers.music, tempo, semis, function (p) { pm = p; avisa(); })
+        ]);
         if (mySeq !== prepSeq || St.pkg !== myPkg) return; // lo superó otro cambio u otra canción
-        music = await renderStem(St.buffers.music, tempo, semis, function (p) { if (onProgress) onProgress(0.5 + p * 0.5); });
-        if (mySeq !== prepSeq || St.pkg !== myPkg) return;
+        vocals = par[0]; music = par[1];
+        killWorker(); // ociosos solo ocuparían memoria
       } catch (e) {
         if (mySeq === prepSeq && St.pkg === myPkg) {
           // rollback a los parámetros del render vigente (o al original)
@@ -513,6 +594,8 @@
             St.rendered = { key: '0|1', vocals: St.buffers.vocals, music: St.buffers.music };
             St.semis = 0; St.tempo = 1;
           }
+          killWorker();       // la otra pista ya no sirve
+          resumeIfPending();  // si estaba sonando, sigue como estaba
         }
         throw e;
       }
@@ -710,6 +793,18 @@
     St.gains.mine.connect(cadenaVoz(c));   // tu voz pasa por los filtros de estudio
   }
 
+  // Lo mismo que sale por el parlante, en un solo canal y sin sonar: es la pista
+  // que usa el detector para no confundir a la app con tu voz (canta-pitch.js).
+  function salidaReferencia() {
+    ensureGains();
+    if (!St.referencia) {
+      var r = St.referencia = ctx().createGain();
+      r.channelCount = 1; r.channelCountMode = 'explicit';
+      [St.gains.vocals, St.gains.music, St.fxNodes.aire, St.fxNodes.mojado].forEach(function (n) { n.connect(r); });
+    }
+    return St.referencia;
+  }
+
   // Cadena tipica de voz de estudio, solo para TU grabacion (la cancion no pasa
   // por aqui): corte de graves -> compresion -> brillo -> reverb.
   //   corte de graves (fijo, 90 Hz): saca retumbe y golpes del microfono
@@ -832,12 +927,22 @@
 
   function position() {
     if (!St.buffers) return 0;
-    var played = St.playing ? (ctx().currentTime - St.t0) : St.posPaused / St.tempo;
+    revivirSiSuena();
+    // recién dado play, el audio parte un pelo después (ver play): no retroceder
+    var played = St.playing ? Math.max(St.desde, St.ctx.currentTime - St.t0) : St.posPaused / St.tempo;
     return Math.min(played * St.tempo, duration());
   }
 
   function play(fromOrig) {
-    if (!St.rendered) return;
+    if (!St.buffers) return;
+    if (!St.rendered || St.rendered.key !== St.semis + '|' + St.tempo) {
+      // aún se está preparando el tono/velocidad nuevo: lo que hay cargado es lo
+      // viejo y sonaría corrido de la letra. Parte solo cuando esté listo.
+      St.posPaused = fromOrig != null ? fromOrig : St.posPaused;
+      pendingResume = { pos: St.posPaused };
+      return;
+    }
+    pendingResume = null;
     ensureGains();
     stopSources();
     var c = ctx();
@@ -845,10 +950,17 @@
     var mkSrc = function (buf, gain) {
       var s = c.createBufferSource();
       s.buffer = buf; s.connect(gain);
-      s.start(0, Math.min(offPlayed, buf.duration));
       return s;
     };
-    St.srcs = [mkSrc(St.rendered.vocals, St.gains.vocals), mkSrc(St.rendered.music, St.gains.music)];
+    var sv = mkSrc(St.rendered.vocals, St.gains.vocals), sb = mkSrc(St.rendered.music, St.gains.music);
+    // Todas las pistas parten en un mismo instante, un poquito en el futuro: con
+    // start(0) cada una parte "apenas pueda", y podían quedar a un bloque de audio
+    // de distancia entre sí y del reloj que mueve la letra. Son solo 5 ms porque la
+    // grabación de tu voz se alinea con position() en este mismo momento.
+    var cuando = c.currentTime + 0.005;
+    sv.start(cuando, Math.min(offPlayed, sv.buffer.duration));
+    sb.start(cuando, Math.min(offPlayed, sb.buffer.duration));
+    St.srcs = [sv, sb];
     // La toma se grabó sobre el render, así que va en la misma escala de
     // tiempo. mineOff descuenta la latencia de captura: lo que cantaste llegó
     // al micrófono unos milisegundos tarde y hay que adelantarlo para que
@@ -858,13 +970,13 @@
       if (offMine >= 0 && offMine < St.mine.duration) {
         var sm = c.createBufferSource();
         sm.buffer = St.mine; sm.connect(St.gains.mine);
-        sm.start(0, offMine);
+        sm.start(cuando, offMine);
         St.srcs.push(sm);
       } else if (offMine < 0) {
         // aún no empieza la toma: programarla para dentro de un momento
         var sm2 = c.createBufferSource();
         sm2.buffer = St.mine; sm2.connect(St.gains.mine);
-        sm2.start(c.currentTime - offMine, 0);
+        sm2.start(cuando - offMine, 0);
         St.srcs.push(sm2);
       }
     }
@@ -874,12 +986,15 @@
       stopSources(); // corta también la pista de música si es más larga
       if (St.onEnded) St.onEnded();
     };
-    St.t0 = c.currentTime - offPlayed;
+    St.t0 = cuando - offPlayed; St.desde = offPlayed;
     St.playing = true;
   }
 
   function stopSources() {
-    if (St.srcs) St.srcs.forEach(function (s) { try { s.onended = null; s.stop(); } catch (e) {} });
+    if (St.srcs) St.srcs.forEach(function (s) {
+      try { s.onended = null; s.stop(); } catch (e) {}
+      try { s.disconnect(); } catch (e) {}   // si no, Safari retiene el audio completo un buen rato
+    });
     St.srcs = null;
   }
 
@@ -907,6 +1022,7 @@
 
   SB.cantaEngine = {
     ctx: ctx,
+    salidaReferencia: salidaReferencia,
     // paquetes
     fetchServerList: fetchServerList,
     savedList: function () {
@@ -922,9 +1038,10 @@
         });
       });
     },
-    loadFromServer: loadFromServer,
+    loadFromServer: function (id) { return loadFromServer(id); },
     loadSaved: loadSaved,
     loadFresh: loadFresh,
+    soltarCarga: function () { cargaSeq++; },   // te quedaste con la canción actual: ignora la que venía
     importFiles: importFiles,
     importDirHandle: importDirHandle,
     deleteSaved: idbDelete,
@@ -934,7 +1051,7 @@
     setPlaybackParams: setPlaybackParams,
     play: play, pause: pause, stop: stop, seek: seek,
     playing: function () { return St.playing; },
-    position: position, duration: duration,
+    position: position, duration: duration, latenciaSalida: latenciaSalida,
     tempo: function () { return St.tempo; }, semis: function () { return St.semis; },
     setVol: setVol, vols: function () { return St.vols; },
     golpesMusica: golpesMusica,
@@ -965,7 +1082,8 @@
     },
     hasMine: function () { return !!St.mine; },
     unload: function () {
-      stop(); St.pkg = null; St.buffers = null; St.rendered = null;
+      cargaSeq++; prepSeq++; killWorker();
+      stop(); St.golpes = null; St.pkg = null; St.buffers = null; St.rendered = null;
       St.mine = null; St.mineOff = 0;
     },
     // inspección para depurar (no usar desde herramientas)

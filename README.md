@@ -61,9 +61,9 @@ esto en vez de romperse; ahí **cantas** lo que ya subiste. También puedes prep
 comandos e importar carpetas a mano — todo en `canta-prep/README.md`. Sin canciones preparadas, hay
 una **demo sintética** para probar el juego.
 
-Estabilización del canto: compuerta de ruido adaptativa, exigencia de claridad del detector (YIN),
-filtro de mediana, corrección de saltos de octava y retención breve — el indicador no "se vuelve loco"
-con ruido ambiente. El modo **Prueba** canta solo (sin micrófono) para revisar que todo funcione, y
+Captación de la voz: con parlantes, **Filtrar parlante** descuenta del micrófono lo que la app está
+tocando, para que siga tu voz y no la canción (con audífonos, marca **Audífonos**). El trazo se queda
+quieto en la nota y salta rápido cuando cambias, y si el micrófono falla, una línea te avisa. El modo **Prueba** canta solo (sin micrófono) para revisar que todo funcione, y
 **Octava libre** te deja cantar en tu octava cómoda.
 
 ### Canta para alumnos

@@ -38,6 +38,10 @@ RAIZ = os.path.normpath(os.path.join(AQUI, '..'))          # C:\Songbook
 APP_DIR = os.path.join(RAIZ, 'app')
 OUT_DIR = os.path.join(APP_DIR, 'canta-media')
 PREP_PY = os.path.join(AQUI, 'prep.py')
+SEPARAR_PY = os.path.join(AQUI, 'separar.py')
+# Mini Estudio (../estudio): el motor lo sirve en /estudio/ y separa instrumentos
+ESTUDIO_DIR = os.path.join(RAIZ, 'estudio')
+SEPARADOS_DIR = os.path.join(ESTUDIO_DIR, 'separados')
 VENV_PY = os.path.join(AQUI, '.venv', 'Scripts', 'python.exe')
 
 VERSION = 1
@@ -125,7 +129,7 @@ def python_de_trabajo():
     return VENV_PY if os.path.exists(VENV_PY) else sys.executable
 
 
-def lanzar_trabajo(args_prep, temporal=None):
+def lanzar_trabajo(args_prep, temporal=None, script=PREP_PY, out=OUT_DIR):
     """Arranca prep.py con `args_prep` y devuelve el Trabajo creado.
 
     `temporal` es una carpeta que se borra cuando el proceso termina.
@@ -135,7 +139,7 @@ def lanzar_trabajo(args_prep, temporal=None):
     t = Trabajo(job)
     t.temporal = temporal
 
-    cmd = [python_de_trabajo(), PREP_PY] + args_prep + ['--out', OUT_DIR]
+    cmd = [python_de_trabajo(), script] + args_prep + ['--out', out]
 
     env = dict(os.environ)
     env['PYTHONIOENCODING'] = 'utf-8'
@@ -641,6 +645,22 @@ class Manejador(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=APP_DIR, **kw)
 
+    # /estudio/... sale de ../estudio y /app/... de app/ (la raiz sigue siendo
+    # app/). Asi Mini Estudio usa las mismas rutas relativas que en GitHub Pages
+    # (../app/tools/canta/..., ../app/canta-media/...).
+    def translate_path(self, path):
+        ruta = urlparse(path).path
+        for prefijo, carpeta in (('/estudio/', ESTUDIO_DIR), ('/app/', APP_DIR)):
+            if ruta == prefijo.rstrip('/') or ruta.startswith(prefijo):
+                resto = ruta[len(prefijo):] if ruta.startswith(prefijo) else ''
+                viejo = self.directory
+                try:
+                    self.directory = carpeta
+                    return SimpleHTTPRequestHandler.translate_path(self, '/' + resto)
+                finally:
+                    self.directory = viejo
+        return SimpleHTTPRequestHandler.translate_path(self, path)
+
     # -- ruido de consola: solo mostramos errores -------------------------
     def log_message(self, formato, *args):
         pass
@@ -871,6 +891,8 @@ class Manejador(SimpleHTTPRequestHandler):
             return self.api_publicar()
         if ruta == '/api/eliminar':
             return self.api_eliminar()
+        if ruta == '/api/separar':
+            return self.api_separar()
         self.descartar_cuerpo()
         return self.error_json('no existe %s' % ruta, 404)
 
@@ -903,6 +925,58 @@ class Manejador(SimpleHTTPRequestHandler):
             # un vocalizo: sin separacion ni transcripcion
             args += ['--ejercicio']
         return args, None
+
+    def api_separar(self):
+        """Mini Estudio: separa un audio en 4 o 6 instrumentos con separar.py.
+        Cuerpo: los bytes del archivo. Query: nombre, modelo (4 o 6)."""
+        q = self.consulta()
+        nombre = self.un_valor(q, 'nombre') or 'audio'
+        modelo = self.un_valor(q, 'modelo', '6')
+        if modelo not in ('4', '6'):
+            self.descartar_cuerpo()
+            return self.error_json('modelo tiene que ser 4 o 6.', 400)
+        largo = self.largo_cuerpo()
+        if largo <= 0:
+            return self.error_json('el cuerpo viene vacio: manda los bytes del archivo.', 400)
+        if largo > MAX_SUBIDA:
+            self.descartar_cuerpo()
+            return self.error_json('el archivo pesa mas de 500 MB.', 413)
+        with CANDADO:
+            limpiar_viejos()
+            if trabajo_activo() is not None:
+                self.descartar_cuerpo()
+                return self.error_json('El motor esta ocupado con otro trabajo; espera a que termine.', 409)
+        base = os.path.basename(nombre.replace('\\', '/'))
+        ext = os.path.splitext(base)[1].lower()
+        if not re.match(r'^\.[a-z0-9]{1,6}$', ext):
+            ext = '.bin'
+        temporal = tempfile.mkdtemp(prefix='estudio-motor-')
+        destino = os.path.join(temporal, 'entrada' + ext)
+        restante = largo
+        try:
+            with open(destino, 'wb') as f:
+                while restante > 0:
+                    trozo = self.rfile.read(min(1 << 20, restante))
+                    if not trozo:
+                        break
+                    f.write(trozo)
+                    restante -= len(trozo)
+            if restante > 0:
+                raise IOError('la subida se corto antes de tiempo')
+        except Exception as e:
+            shutil.rmtree(temporal, ignore_errors=True)
+            return self.error_json('no se pudo recibir el archivo: %s' % e, 400)
+        titulo = os.path.splitext(base)[0] or 'Audio'
+        with CANDADO:
+            if trabajo_activo() is not None:
+                shutil.rmtree(temporal, ignore_errors=True)
+                return self.error_json('El motor esta ocupado con otro trabajo; espera a que termine.', 409)
+            os.makedirs(SEPARADOS_DIR, exist_ok=True)
+            t = lanzar_trabajo(['--file', destino, '--modelo', modelo, '--title', titulo],
+                               temporal=temporal, script=SEPARAR_PY, out=SEPARADOS_DIR)
+        if t.estado == 'error':
+            return self.error_json(t.error, 500)
+        return self.responder_json({'job': t.job}, 202)
 
     def api_preparar(self):
         datos = self.cuerpo_json()
@@ -1108,6 +1182,7 @@ def main():
     avisos_de_entorno()
     print('')
     print('Listo: abre %s' % url)
+    print('Mini Estudio: %s/estudio/' % url)
     print('Corta con Ctrl+C.')
     print('')
 

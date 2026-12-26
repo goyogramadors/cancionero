@@ -25,3 +25,6 @@ __pycache__/
 # referencia local para comparar tandas del detector de melodia
 canta-prep/referencia-melodia/
 canta-prep/cache-melodia/
+
+# Mini Estudio: pistas separadas por el motor (pesadas y quizá con derechos)
+estudio/separados/

@@ -6,7 +6,7 @@
    caché, así los cambios llegan en la siguiente carga sin quedar atascado
    en una versión vieja. Igual conviene subir CACHE en cada release.
    ============================================================ */
-const CACHE = 'cancionero-v55';
+const CACHE = 'cancionero-v57';
 const MUESTRAS = 'cancionero-muestras-v1'; // piano (Salamander): se guardan aparte y no se borran al subir CACHE
 const SHELL = [
   'index.html',
@@ -19,6 +19,7 @@ const SHELL = [
   'core/nube.js',
   'core/diagrams.js',
   'core/chords.js',
+  'core/pagina.js',
   'core/app.js',
   'data/songs.js',
   'tools/songbook/songbook.js',
@@ -31,6 +32,7 @@ const SHELL = [
   'tools/canta/canta-pitch-worklet.js',
   'core/piano-sonido.js',
   'tools/piano/piano.js',
+  'tools/estudio/estudio.js',
   'tools/chords/chords.js',
   'tools/practice/practice.js',
   'tools/settings/settings.js',
