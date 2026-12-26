@@ -20,6 +20,7 @@ flowchart TD
     CORE --> T1[tools/songbook<br/>Cancionero · primary]
     CORE --> T2[tools/practice<br/>Práctica · secondary]
     CORE --> T3[tools/piano<br/>Piano (unidades y lecciones) · primary]
+    CORE --> T6[tools/estudio<br/>Estudio · primary · iframe de ../estudio/]
     CORE --> Tn[tools/…<br/>tus próximas herramientas]
     DATA[data/songs.js<br/>biblioteca semilla] --> ST
 ```
@@ -56,6 +57,10 @@ flowchart TD
 3. Si quieres que funcione offline, agrégala al array `SHELL` de `sw.js` y sube el número de `CACHE`.
 
 Eso es todo: aparece sola en la barra y es ruteable por `#/mi-tool`.
+
+**Otra app del mismo sitio como pestaña** (Mini Estudio, Piano Master…): no hace falta escribir
+`mount`. Basta `SB.paginaExterna({ id, name, href: '../<carpeta>/', fondo })` (en `core/pagina.js`)
+en su `tools/<id>/<id>.js`: abre la app en un iframe a todo lo ancho, con micrófono y MIDI.
 
 ## Contrato de una herramienta
 
