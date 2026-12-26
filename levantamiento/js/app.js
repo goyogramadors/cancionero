@@ -78,7 +78,7 @@
     if (!window.isSecureContext) return 'La cámara necesita abrir esta página por https.';
     if (/iPhone|iPad/i.test(ua)) return 'En iPhone el navegador no ofrece esta realidad aumentada. Usa «Dibujar con huincha».';
     if (esAndroid && !esChrome) return 'Abre esta página en <b>Chrome</b>: este navegador no ofrece realidad aumentada. Mientras, puedes usar «Dibujar con huincha».';
-    if (esAndroid) return `Esta ventana no ofrece realidad aumentada. Si la página se abrió dentro de otra app, <a href="${'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end'}">ábrela en la app Chrome</a>. Si ya estás en Chrome:`
+    if (esAndroid) return `Esta ventana no ofrece realidad aumentada. Si la página se abrió dentro de otra app, <a href="${'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end'}" target="_top">ábrela en la app Chrome</a>. Si ya estás en Chrome:`
       + ` tu teléfono no reconoce la realidad aumentada. Instala o actualiza <a href="${ENLACE_ARCORE}" target="_blank" rel="noopener">Servicios de Google Play para RA</a> y vuelve a abrir la página. Si tu modelo no es compatible con ARCore, usa «Dibujar con huincha».`;
     return 'En el computador puedes revisar y corregir el plano. Para levantar, abre esta página en Chrome en un Android con ARCore.';
   }
@@ -96,7 +96,7 @@
   const ABRIR_EN_CHROME = 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(location.href) + ';end';
   function ayudaCamara(motivo) {
     const pasos = esAndroid
-      ? `<br>Prueba: <a href="${ABRIR_EN_CHROME}">abrir en la app Chrome</a> (si esta página se abrió dentro de otra app) · <a href="${ENLACE_ARCORE}" target="_blank" rel="noopener">instalar o actualizar Servicios de Google Play para RA</a> · dar permiso de cámara a Chrome. Mientras, puedes usar «Dibujar con huincha».`
+      ? `<br>Prueba: <a href="${ABRIR_EN_CHROME}" target="_top">abrir en la app Chrome</a> (si esta página se abrió dentro de otra app) · <a href="${ENLACE_ARCORE}" target="_blank" rel="noopener">instalar o actualizar Servicios de Google Play para RA</a> · dar permiso de cámara a Chrome. Mientras, puedes usar «Dibujar con huincha».`
       : '';
     const a = $('aviso-ar');
     clearTimeout(alertaSuave.t);
