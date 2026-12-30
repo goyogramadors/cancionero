@@ -68,26 +68,30 @@
     <div id="ar-medida" class="ar-medida"></div>
   </div>
   <div class="ar-mira" aria-hidden="true"></div>
+  <div class="ar-esquina">
+    <button class="ar-btn chico" id="ar-nueva"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Pieza</span></button>
+    <button class="ar-btn chico" id="ar-salir"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L19 7"/></svg><span>Terminar</span></button>
+  </div>
   <div class="ar-abajo">
-    <div class="ar-fila" id="ar-fila-modo">
-      <button class="ar-btn" data-modo="muro" aria-pressed="true">Muros</button>
-      <button class="ar-btn" data-modo="altura">Altura</button>
-      <button class="ar-btn" data-modo="puerta">Puerta</button>
-      <button class="ar-btn" data-modo="ventana">Ventana</button>
+    <div class="ar-modos" id="ar-modos" hidden>
+      <button class="ar-btn" data-modo="muro" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V5h16"/><path d="M4 12h6"/></svg><span>Muros</span></button>
+      <button class="ar-btn" data-modo="altura"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg><span>Altura</span></button>
+      <button class="ar-btn" data-modo="puerta"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14M6 20V4h9v16"/><circle cx="12.5" cy="12" r=".8"/></svg><span>Puerta</span></button>
+      <button class="ar-btn" data-modo="ventana"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="13"/><path d="M12 5v13M4 11.5h16"/></svg><span>Ventana</span></button>
+      <button class="ar-btn" data-modo="mueble"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="10" rx="1.5"/></svg><span>Mueble</span></button>
+      <button class="ar-btn" data-modo="cota"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M4 8v8M20 8v8"/></svg><span>Cota</span></button>
+      <button class="ar-btn" data-modo="nota"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v12H9l-4 4z"/></svg><span>Nota</span></button>
     </div>
-    <div class="ar-fila">
-      <button class="ar-btn" data-modo="mueble">Mueble</button>
-      <button class="ar-btn" data-modo="cota">Cota</button>
-      <button class="ar-btn" data-modo="nota">Nota</button>
-    </div>
-    <div class="ar-fila">
-      <button class="ar-btn" id="ar-deshacer">Deshacer</button>
-      <button class="ar-btn principal" id="ar-marcar">Marcar</button>
-      <button class="ar-btn" id="ar-cerrar">Cerrar pieza</button>
-    </div>
-    <div class="ar-fila">
-      <button class="ar-btn" id="ar-nueva">Nueva pieza</button>
-      <button class="ar-btn" id="ar-salir">Terminar</button>
+    <div class="ar-barra">
+      <div class="ar-lado">
+        <button class="ar-btn" id="ar-modo" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V5h16"/><path d="M4 12h6"/></svg><span>Muros</span> <b class="flecha">▴</b></button>
+        <button class="ar-btn" id="ar-deshacer"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H4V2"/><path d="M4 7a8 8 0 1 1-1 7"/></svg><span>Deshacer</span></button>
+      </div>
+      <button class="ar-marcar" id="ar-marcar" aria-label="Marcar"><span>Marcar</span></button>
+      <div class="ar-lado">
+        <button class="ar-btn" id="ar-cerrar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 6-3 10H7L4 9z"/></svg><span>Cerrar pieza</span></button>
+        <button class="ar-btn" id="ar-escuadra" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5M5 19h14"/><path d="M5 14h5v5"/></svg><span>Escuadra</span></button>
+      </div>
     </div>
   </div>
 </div>
@@ -96,7 +100,7 @@
   <h2>Cómo se usa</h2>
   <ol>
     <li><b>Levantar con la cámara</b> (Chrome en Android con ARCore). Apunta al piso y mueve el teléfono despacio hasta que aparezca el círculo.</li>
-    <li><b>Muros:</b> por cada muro marca <b>dos puntos</b> donde se vea, lo más separados posible: al pie del muro, en el piso, o sobre el muro mismo, por encima de los muebles. Las esquinas salen solas al cruzar cada muro con el siguiente, aunque estén tapadas. Ve en orden, dando la vuelta a la pieza. Al final, <b>Cerrar pieza</b>.</li>
+    <li><b>Muros:</b> por cada muro marca <b>dos puntos</b> donde se vea, lo más separados posible: al pie del muro, en el piso, o sobre el muro mismo, por encima de los muebles. Las esquinas salen solas al cruzar cada muro con el siguiente, aunque estén tapadas. Ve en orden, dando la vuelta a la pieza. Al final, <b>Cerrar pieza</b>. Con <b>Escuadra</b> encendida, un muro casi perpendicular o paralelo al anterior se endereza solo (la línea se pone verde). Los modos (Altura, Puerta, Mueble…) se eligen con el botón de abajo a la izquierda.</li>
     <li><b>Altura:</b> apunta a la línea donde el muro se junta con el cielo y toca <b>Marcar</b>. Si el teléfono no reconoce el muro, la escribes después en el plano.</li>
     <li><b>Puerta o ventana:</b> marca en el piso, al pie de cada borde del vano, los dos puntos. Se pegan solos al muro más cercano.</li>
     <li><b>Mueble:</b> marca dos esquinas opuestas (encima del mueble o al pie). <b>Cota:</b> los dos extremos de lo que quieras medir. <b>Nota:</b> un punto; el texto lo escribes después.</li>

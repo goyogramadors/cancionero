@@ -1,6 +1,6 @@
 /* Levantamiento · service worker: abre sin señal dentro de la casa.
  * Stale-while-revalidate: sirve lo guardado y actualiza por detrás. Sube CACHE al cambiar archivos. */
-const CACHE = 'levantamiento-v3';
+const CACHE = 'levantamiento-v4';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icono.svg', 'css/levantamiento.css',
   'js/geometria.js', 'js/datos.js', 'js/plano.js', 'js/archiblocks.js', 'js/ar.js', 'js/app.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });

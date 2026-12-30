@@ -22,6 +22,9 @@
   let pieza = null;         // pieza en curso: {muros:[[p,q]...], pendiente, altura, vanos:[], vanoPend}
   let cerradas = [];        // piezas cerradas en esta sesión (para dibujarlas): {pts, y, h}
   let alSalir = null;
+  let cam = [0, 0, 0];      // posición de la cámara en el cuadro actual (para el grosor de las líneas)
+  let escuadra = localStorage.getItem('levantamiento.escuadra') !== 'no';
+  const ESCUADRA_TOL = 8 * Math.PI / 180;   // hasta 8° fuera de escuadra se endereza
 
   const soportado = async () => {
     if (!navigator.xr || !window.isSecureContext) return false;
@@ -63,6 +66,27 @@
     return pts;
   }
 
+  // Dirección de referencia para la escuadra: el muro anterior de esta pieza o, si es el primero,
+  // el último muro de la pieza anterior (así las piezas de una misma casa quedan alineadas).
+  function muroReferencia() {
+    if (pieza.muros.length) return pieza.muros[pieza.muros.length - 1];
+    for (let i = cerradas.length - 1; i >= 0; i--) { const m = cerradas[i].copia.muros; if (m.length) return m[m.length - 1]; }
+    return null;
+  }
+  function anguloMuro(m) { const l = lineaDe(m); return Math.atan2(l.b[1] - l.a[1], l.b[0] - l.a[0]); }
+  // Endereza el segundo punto de un muro para que quede paralelo o perpendicular a la referencia.
+  function aEscuadra(pend, pos) {
+    const ref = escuadra && muroReferencia();
+    if (!ref) return null;
+    const a = plano(pend), b = plano(pos), L = geo.dist(a, b);
+    if (L < 0.1) return null;
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), q = Math.PI / 2;
+    let dif = (ang - anguloMuro(ref)) % q; if (dif > q / 2) dif -= q; if (dif < -q / 2) dif += q;
+    if (Math.abs(dif) > ESCUADRA_TOL) return null;
+    const n = ang - dif, c = [a[0] + Math.cos(n) * L, a[1] + Math.sin(n) * L];
+    return [c[0], pos[1], -c[1]];
+  }
+
   /* ---------- acciones ---------- */
   function marcar() {
     if (!mira) { aviso('Todavía no reconozco la superficie: mueve el teléfono despacio'); return; }
@@ -72,10 +96,11 @@
       if (mira.horizontal && !enPiso) { aviso('Eso parece un mueble: marca el pie del muro o el muro mismo'); return; }
       if (!pieza.pendiente) { pieza.pendiente = mira.pos.slice(); aviso('Ahora otro punto del mismo muro, lo más lejos posible'); }
       else {
-        if (geo.dist(plano(pieza.pendiente), plano(mira.pos)) < 0.25) { aviso('Separa más los dos puntos del muro (al menos 25 cm)'); return; }
-        pieza.muros.push([pieza.pendiente, mira.pos.slice()]);
+        const fin = (mira.recto || mira.pos).slice();
+        if (geo.dist(plano(pieza.pendiente), plano(fin)) < 0.25) { aviso('Separa más los dos puntos del muro (al menos 25 cm)'); return; }
+        pieza.muros.push([pieza.pendiente, fin]);
         pieza.pendiente = null;
-        aviso(`Muro ${pieza.muros.length} listo. Sigue con el muro de al lado` + (pieza.muros.length >= 3 ? ', o Cerrar pieza' : ''));
+        aviso(`Muro ${pieza.muros.length} listo${mira.recto ? ' (a escuadra)' : ''}. Sigue con el muro de al lado` + (pieza.muros.length >= 3 ? ', o Cerrar pieza' : ''));
       }
     } else if (modo === 'altura') {
       if (y0 == null) { aviso('Primero apunta al piso un momento'); return; }
@@ -189,6 +214,9 @@
     modo = m;
     capa.querySelectorAll('[data-modo]').forEach(b => b.setAttribute('aria-pressed', b.dataset.modo === m ? 'true' : 'false'));
     pieza.vanoPend = null;
+    const b = capa.querySelector('[data-modo="' + m + '"]'), $m = document.getElementById('ar-modo');
+    if (b && $m) $m.innerHTML = b.innerHTML + ' <b class="flecha">▴</b>';
+    menuModos(false);
     const txt = {
       muro: 'Marca dos puntos de cada muro, donde se vea. Da la vuelta a la pieza en orden',
       altura: 'Apunta al muro, justo bajo la línea del cielo, y marca',
@@ -227,30 +255,97 @@
   const CRUZ = [-0.03, 0, 0, 0.03, 0, 0, 0, 0, -0.03, 0, 0, 0.03];
   function poste(p, alto, out) { out.push(p[0], p[1], p[2], p[0], p[1] + alto, p[2]); }
 
+  // WebGL en Android dibuja las líneas de 1 píxel: los trazos se hacen con triángulos de cara a la
+  // cámara, con un ancho proporcional a la distancia para que se vean siempre del mismo grosor.
+  // "segs" son pares de puntos [x,y,z]; "g" es el grosor (≈ milésimas de radián: 0,004 ≈ 4 píxeles).
+  function trazo(segs, color, g) {
+    const t = [];
+    for (let i = 0; i + 5 < segs.length; i += 6) {
+      const a = [segs[i], segs[i + 1], segs[i + 2]], b = [segs[i + 3], segs[i + 4], segs[i + 5]];
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const m = [(a[0] + b[0]) / 2 - cam[0], (a[1] + b[1]) / 2 - cam[1], (a[2] + b[2]) / 2 - cam[2]];
+      let s = [d[1] * m[2] - d[2] * m[1], d[2] * m[0] - d[0] * m[2], d[0] * m[1] - d[1] * m[0]];
+      const n = Math.hypot(s[0], s[1], s[2]); if (!n) continue;
+      s = [s[0] / n, s[1] / n, s[2] / n];
+      const w = p => g * Math.max(0.2, Math.hypot(p[0] - cam[0], p[1] - cam[1], p[2] - cam[2])) / 2;
+      const wa = w(a), wb = w(b);
+      const a1 = [a[0] + s[0] * wa, a[1] + s[1] * wa, a[2] + s[2] * wa], a2 = [a[0] - s[0] * wa, a[1] - s[1] * wa, a[2] - s[2] * wa];
+      const b1 = [b[0] + s[0] * wb, b[1] + s[1] * wb, b[2] + s[2] * wb], b2 = [b[0] - s[0] * wb, b[1] - s[1] * wb, b[2] - s[2] * wb];
+      t.push(...a1, ...a2, ...b1, ...b1, ...a2, ...b2);
+    }
+    lineas(t, color, gl.TRIANGLES);
+  }
+  function aSegs(v, cerrado) {   // [x,y,z, x,y,z, ...] en tira → pares
+    const s = [], n = v.length / 3;
+    for (let i = 0; i < n - 1; i++) s.push(v[3 * i], v[3 * i + 1], v[3 * i + 2], v[3 * i + 3], v[3 * i + 4], v[3 * i + 5]);
+    if (cerrado && n > 2) s.push(v[3 * n - 3], v[3 * n - 2], v[3 * n - 1], v[0], v[1], v[2]);
+    return s;
+  }
+  function transformar(v, M) {
+    const o = [];
+    for (let i = 0; i < v.length; i += 3) {
+      const x = v[i], y = v[i + 1], z = v[i + 2];
+      o.push(M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]);
+    }
+    return o;
+  }
+  const FINO = 0.003, NORMAL = 0.005, GRUESO = 0.009;
+
+  function alturaGuia() { return pieza.altura || (cerradas.length ? cerradas[cerradas.length - 1].h : D.ALTURA_SUPUESTA); }
+
+  // Guía de esquina en la mira: la arista vertical (piso a cielo) y las dos del piso, la del muro
+  // que se viene marcando más gruesa y la perpendicular (el muro que sigue) más fina.
+  function guiaEsquina(y0) {
+    if (!mira || !mira.valido || modo !== 'muro') return;
+    const P3 = mira.recto || mira.pos, P = plano(P3);
+    let u = null;
+    if (pieza.pendiente) {
+      const a = plano(pieza.pendiente), L = geo.dist(a, P);
+      if (L > 0.05) u = [(P[0] - a[0]) / L, (P[1] - a[1]) / L];
+    } else if (!mira.horizontal) {             // apuntando al muro: su dirección sale de la normal
+      const n = plano(mira.normal), L = Math.hypot(n[0], n[1]);
+      if (L > 0.3) u = [-n[1] / L, n[0] / L];
+    } else {
+      const ref = muroReferencia();
+      if (ref) { const g = anguloMuro(ref) + (pieza.muros.length ? Math.PI / 2 : 0); u = [Math.cos(g), Math.sin(g)]; }
+    }
+    const y = y0 + 0.01, h = alturaGuia();
+    trazo([P[0], y0, -P[1], P[0], y0 + h, -P[1]], [1, 1, 1, 0.9], NORMAL);   // arista vertical
+    if (!u) return;
+    const w = [-u[1], u[0]], R = 1.5;
+    const pt = (q, k, v) => [q[0] + v[0] * k, y, -(q[1] + v[1] * k)];
+    const atras = pieza.pendiente ? 0 : R;     // con un punto pendiente, el muro viene desde atrás
+    const colMuro = mira.recto ? [0.2, 1, 0.5, 1] : [1, 0.85, 0.1, 1];
+    trazo([...pt(P, -R, u), ...pt(P, atras ? R : 0.4, u)], colMuro, GRUESO);
+    trazo([...pt(P, -R, w), ...pt(P, R, w)], [1, 1, 1, 0.75], FINO);
+    // y la línea del cielo, sobre el muro que se viene marcando
+    const yc = y0 + h, c = q => [q[0], yc, q[2]];
+    trazo([...c(pt(P, -R, u)), ...c(pt(P, atras ? R : 0.4, u))], [1, 1, 1, 0.5], FINO);
+  }
+
   function dibujarEscena() {
     const y0 = pisoY() ?? (mira ? mira.pos[1] : 0);
     const BL = [1, 1, 1, 1], AM = [1, 0.85, 0.1, 1], VE = [0.2, 1, 0.5, 1], GR = [1, 1, 1, 0.5];
     // piezas ya cerradas: contorno en el piso y en el cielo
     for (const c of cerradas) {
-      const v = [];
-      c.pts.forEach(p => v.push(p[0], c.y, -p[1]));
-      lineas(v, VE, gl.LINE_LOOP);
-      const w = []; c.pts.forEach(p => w.push(p[0], c.y + c.h, -p[1])); lineas(w, GR, gl.LINE_LOOP);
+      const v = []; c.pts.forEach(p => v.push(p[0], c.y, -p[1]));
+      trazo(aSegs(v, true), VE, NORMAL);
+      const w = []; c.pts.forEach(p => w.push(p[0], c.y + c.h, -p[1])); trazo(aSegs(w, true), GR, FINO);
     }
     // muros marcados de la pieza en curso
     const seg = [];
     for (const m of pieza.muros) { seg.push(...m[0], ...m[1]); poste(m[0], 0.15, seg); poste(m[1], 0.15, seg); }
-    lineas(seg, BL, gl.LINES);
+    trazo(seg, BL, NORMAL);
     // contorno estimado en el piso
     if (pieza.muros.length >= 2) {
       const pts = poligono(pieza.muros, false), v = [];
       pts.forEach(p => v.push(p[0], y0, -p[1]));
-      lineas(v, AM, gl.LINE_STRIP);
+      trazo(aSegs(v, false), AM, GRUESO);
     }
     // vanos
     const vv = [];
     for (const x of pieza.vanos) { vv.push(...x.a, ...x.b); poste(x.a, 0.4, vv); poste(x.b, 0.4, vv); }
-    lineas(vv, [0.4, 0.8, 1, 1], gl.LINES);
+    trazo(vv, [0.4, 0.8, 1, 1], NORMAL);
     // muebles, cotas y notas
     const y1 = y0 + 0.02, mv = [];
     for (const e of pieza.muebles) {
@@ -260,14 +355,15 @@
     }
     for (const c of pieza.cotas) mv.push(c.a[0], y1, -c.a[1], c.b[0], y1, -c.b[1]);
     for (const n of pieza.notas) mv.push(n.p[0], y0, -n.p[1], n.p[0], y0 + 0.5, -n.p[1]);
-    lineas(mv, [1, 0.5, 0.9, 1], gl.LINES);
-    // punto pendiente y línea elástica hasta la mira
+    trazo(mv, [1, 0.5, 0.9, 1], NORMAL);
+    // punto pendiente y línea elástica hasta la mira (verde si quedó a escuadra)
     const pend = pieza.pendiente || (pieza.vanoPend && pieza.vanoPend.p);
-    if (pend && mira) lineas([...pend, ...mira.pos], AM, gl.LINES);
+    if (pend && mira) trazo([...pend, ...(mira.recto || mira.pos)], mira.recto ? VE : AM, GRUESO);
+    guiaEsquina(y0);
     // mira
     if (mira) {
-      lineas(CIRCULO, !mira.valido ? [1, 0.3, 0.3, 1] : mira.estimado ? [1, 0.85, 0.1, 1] : BL, gl.LINE_LOOP, mira.matriz);
-      lineas(CRUZ, BL, gl.LINES, mira.matriz);
+      trazo(aSegs(transformar(CIRCULO, mira.matriz), true), !mira.valido ? [1, 0.3, 0.3, 1] : mira.estimado ? AM : BL, NORMAL);
+      trazo(transformar(CRUZ, mira.matriz), BL, FINO);
     }
   }
 
@@ -276,7 +372,7 @@
     if (!mira) return '';
     if (modo === 'altura' && y0 != null) return 'Altura ' + (mira.pos[1] - y0).toFixed(2).replace('.', ',') + ' m';
     const pend = pieza.pendiente || (pieza.vanoPend && pieza.vanoPend.p);
-    if (pend) return geo.dist(plano(pend), plano(mira.pos)).toFixed(2).replace('.', ',') + ' m';
+    if (pend) return geo.dist(plano(pend), plano(mira.recto || mira.pos)).toFixed(2).replace('.', ',') + ' m' + (mira.recto ? ' ⊾' : '');
     return pieza.muros.length ? `${pieza.muros.length} muro${pieza.muros.length > 1 ? 's' : ''}` : '';
   }
 
@@ -290,6 +386,7 @@
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (!pose) return;
 
+    const pc = pose.transform && pose.transform.position; if (pc) cam = [pc.x, pc.y, pc.z];
     mira = null;
     const hits = fuenteHit ? frame.getHitTestResults(fuenteHit) : [];
     if (hits.length) {
@@ -321,6 +418,8 @@
         }
       }
     }
+
+    if (mira && mira.valido && modo === 'muro' && pieza.pendiente) mira.recto = aEscuadra(pieza.pendiente, mira.pos);
 
     gl.useProgram(prog);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -396,6 +495,21 @@
   // Botones de la capa: no deben generar además un "select" de WebXR.
   capa.addEventListener('beforexrselect', e => e.preventDefault());
   capa.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click', () => elegirModo(b.dataset.modo)));
+  function menuModos(abrir) {
+    const $l = document.getElementById('ar-modos'), $b = document.getElementById('ar-modo');
+    if (!$l) return;
+    if (abrir == null) abrir = $l.hidden;
+    $l.hidden = !abrir; $b.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+  }
+  document.getElementById('ar-modo').onclick = () => menuModos();
+  const $esc = document.getElementById('ar-escuadra');
+  $esc.setAttribute('aria-pressed', escuadra ? 'true' : 'false');
+  $esc.onclick = () => {
+    escuadra = !escuadra;
+    localStorage.setItem('levantamiento.escuadra', escuadra ? 'si' : 'no');
+    $esc.setAttribute('aria-pressed', escuadra ? 'true' : 'false');
+    aviso(escuadra ? 'Escuadra encendida: los muros casi rectos se enderezan solos' : 'Escuadra apagada: los muros quedan como los marques');
+  };
   document.getElementById('ar-marcar').onclick = marcar;
   document.getElementById('ar-deshacer').onclick = deshacer;
   document.getElementById('ar-cerrar').onclick = cerrarPieza;
@@ -416,5 +530,5 @@
     if (sesion) sesion.end();
   };
 
-  LV.ar = { soportado, iniciar, _poligono: poligono };
+  LV.ar = { soportado, iniciar, _poligono: poligono, _aEscuadra: aEscuadra };
 })(window.LV);

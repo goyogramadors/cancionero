@@ -35,6 +35,14 @@ Además:
   su medida habitual, que se arrastran y giran.
 - Si la sesión termina sola (Atrás, bloqueo de pantalla), la pieza en curso se cierra y guarda si tiene
   3 muros o más. «Deshacer» después de «Cerrar pieza» la reabre.
+- **Escuadra** (encendida de partida): si el segundo punto de un muro deja el muro a menos de 8° de quedar
+  paralelo o perpendicular al anterior (o al último de la pieza anterior), se endereza solo; la línea se pone
+  verde. Se apaga con el botón Escuadra.
+- **Guía de esquina:** en la mira se dibujan las tres aristas de la esquina: la vertical (piso a cielo), la del
+  muro que vienes marcando (gruesa) y la perpendicular del muro siguiente (fina). Las líneas se dibujan con
+  triángulos, con grosor fijo en pantalla (WebGL en Android sólo dibuja líneas de 1 píxel).
+- Los modos (Muros, Altura, Puerta…) se eligen en un menú plegado; **Marcar** es un botón redondo grande,
+  separado del resto.
 - Si no hay impacto (piso liso, junto al muro), la mira se prolonga hasta el plano del piso (mira amarilla).
 - **No se graba video ni fotos.** Sólo se guardan los puntos: el archivo pesa unos pocos KB.
 

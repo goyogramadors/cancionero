@@ -96,24 +96,34 @@ dialog .nota { color: var(--gris); font-size: 14px; }
 .capa-ar { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: space-between;
   color: #fff; pointer-events: none; font-size: 16px; }
 .capa-ar[hidden] { display: none; }
-.ar-arriba { padding: 14px; padding-top: max(14px, env(safe-area-inset-top)); text-align: center; }
+.ar-arriba { padding: 14px; padding-top: calc(48px + env(safe-area-inset-top)); text-align: center; }
 .ar-estado { display: inline-block; background: rgba(0,0,0,.6); padding: 8px 14px; border-radius: 12px; max-width: 92%; }
 .ar-medida { margin-top: 8px; font-size: 30px; font-weight: 700; text-shadow: 0 1px 4px #000; min-height: 36px; }
 .ar-mira { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px;
   border-radius: 50%; border: 2px solid rgba(255,255,255,.8); }
-.ar-abajo { padding: 10px; padding-bottom: max(14px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
-.ar-fila { display: flex; gap: 8px; justify-content: center; }
-.ar-btn { pointer-events: auto; flex: 1; max-width: 160px; padding: 13px 6px; border-radius: 12px; border: 1.5px solid #fff;
-  background: rgba(0,0,0,.55); color: #fff; font-size: 15px; }
+.ar-esquina { position: absolute; right: 8px; top: max(8px, env(safe-area-inset-top)); display: flex; gap: 6px; }
+.ar-abajo { padding: 8px; padding-bottom: max(12px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.ar-modos { pointer-events: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; align-self: flex-start;
+  background: rgba(0,0,0,.7); padding: 8px; border-radius: 14px; max-width: 360px; }
+.ar-modos[hidden] { display: none; }
+.ar-modos .ar-btn { flex-direction: column; gap: 2px; padding: 7px 2px; font-size: 12px; }
+.ar-barra { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ar-lado { display: flex; flex-direction: column; gap: 8px; flex: 1; max-width: 150px; }
+.ar-btn { pointer-events: auto; display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 7px 8px; border-radius: 10px; border: 1.2px solid rgba(255,255,255,.85);
+  background: rgba(0,0,0,.55); color: #fff; font-size: 13px; line-height: 1.1; }
+.ar-btn.chico { padding: 6px 8px; font-size: 12px; }
 .ar-btn[aria-pressed=true] { background: #fff; color: #000; }
-.ar-btn.principal { background: #fff; color: #000; font-weight: 700; font-size: 18px; max-width: 200px; }
-.ar-btn:active { transform: scale(.97); }
+.ar-btn .ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ar-btn .flecha { font-size: 10px; opacity: .8; }
+.ar-btn:active, .ar-marcar:active { transform: scale(.95); }
+/* Marcar: grande, redondo y separado de los demás para no apretar otra cosa */
+.ar-marcar { pointer-events: auto; flex: none; width: 84px; height: 84px; border-radius: 50%; border: 4px solid #fff;
+  background: rgba(255,255,255,.92); color: #000; font-weight: 700; font-size: 14px; box-shadow: 0 0 0 6px rgba(0,0,0,.35); }
 
 @media (orientation: landscape) and (max-height: 500px) {
-  .ar-abajo { flex-direction: row; flex-wrap: wrap; justify-content: center; }
-  .ar-fila { flex: 1 1 45%; }
-  .ar-btn { padding: 9px 4px; font-size: 14px; }
-  .ar-medida { font-size: 24px; }
+  .ar-medida { font-size: 22px; }
+  .ar-marcar { width: 70px; height: 70px; }
 }
 
 body.con-panel .pie { display: none; }
