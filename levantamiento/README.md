@@ -41,6 +41,8 @@ Además:
 - **Guía de esquina:** en la mira se dibujan las tres aristas de la esquina: la vertical (piso a cielo), la del
   muro que vienes marcando (gruesa) y la perpendicular del muro siguiente (fina). Las líneas se dibujan con
   triángulos, con grosor fijo en pantalla (WebGL en Android sólo dibuja líneas de 1 píxel).
+- **Miniatura del plano** en la capa de la cámara: piezas cerradas (verde), la pieza en curso (amarillo), vanos,
+  muebles, la mira y la cámara con hacia dónde mira, más una escala de 1 m. Se agranda tocándola.
 - Los modos (Muros, Altura, Puerta…) se eligen en un menú plegado; **Marcar** es un botón redondo grande,
   separado del resto.
 - Si no hay impacto (piso liso, junto al muro), la mira se prolonga hasta el plano del piso (mira amarilla).
