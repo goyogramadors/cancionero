@@ -22,6 +22,7 @@
   let pieza = null;         // pieza en curso: {muros:[[p,q]...], pendiente, altura, vanos:[], vanoPend}
   let cerradas = [];        // piezas cerradas en esta sesión (para dibujarlas): {pts, y, h}
   let alSalir = null;
+  let camDir = [0, 1];     // hacia dónde mira la cámara, en planta
   let cam = [0, 0, 0];      // posición de la cámara en el cuadro actual (para el grosor de las líneas)
   let escuadra = localStorage.getItem('levantamiento.escuadra') !== 'no';
   const ESCUADRA_TOL = 8 * Math.PI / 180;   // hasta 8° fuera de escuadra se endereza
@@ -367,6 +368,56 @@
     }
   }
 
+  /* ---------- miniatura del plano en curso (canvas 2D, en planta) ---------- */
+  const $mini = document.getElementById('ar-mini');
+  let nCuadro = 0, vista = null;   // vista = {cx, cy, esc} suavizada para que no salte
+  function miniatura() {
+    if (!$mini || !pieza) return;
+    const r = window.devicePixelRatio || 1, W = $mini.clientWidth, H = $mini.clientHeight;
+    if (!W || !H) return;
+    if ($mini.width !== Math.round(W * r)) { $mini.width = Math.round(W * r); $mini.height = Math.round(H * r); }
+    const g = $mini.getContext('2d');
+    g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H);
+    // lo que se dibuja, en planta
+    const abierta = pieza.muros.length >= 2 ? poligono(pieza.muros, false) : pieza.muros.map(lineaDe).flatMap(l => [l.a, l.b]);
+    const pc = plano(cam), pm = mira ? plano(mira.recto || mira.pos) : null, pp = pieza.pendiente ? plano(pieza.pendiente) : null;
+    const todos = [pc]; cerradas.forEach(c => todos.push(...c.pts)); todos.push(...abierta);
+    if (pm) todos.push(pm); if (pp) todos.push(pp);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const q of todos) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
+    const span = Math.max(4, x1 - x0, y1 - y0) * 1.15, obj = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, esc: Math.min(W, H) / span };
+    if (!vista) vista = obj;
+    else { const k = 0.15; vista = { cx: vista.cx + (obj.cx - vista.cx) * k, cy: vista.cy + (obj.cy - vista.cy) * k, esc: Math.min(obj.esc, vista.esc + (obj.esc - vista.esc) * k) }; }
+    const X = q => [W / 2 + (q[0] - vista.cx) * vista.esc, H / 2 - (q[1] - vista.cy) * vista.esc];
+    const linea = (pts, color, ancho, cerrar, rel) => {
+      if (pts.length < 2) return;
+      g.beginPath(); pts.forEach((q, i) => { const s = X(q); i ? g.lineTo(s[0], s[1]) : g.moveTo(s[0], s[1]); });
+      if (cerrar) g.closePath();
+      if (rel) { g.fillStyle = rel; g.fill(); }
+      g.strokeStyle = color; g.lineWidth = ancho; g.lineJoin = 'round'; g.stroke();
+    };
+    for (const c of cerradas) {
+      linea(c.pts, '#3f6', 2, true, 'rgba(60,255,120,.15)');
+      const e = c.rec.elementos || [];
+      for (const m of e) { const ux = [Math.cos(m.ang), Math.sin(m.ang)], uy = [-ux[1], ux[0]]; linea([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [m.c[0] + (ux[0] * a * m.ancho + uy[0] * b * m.fondo) / 2, m.c[1] + (ux[1] * a * m.ancho + uy[1] * b * m.fondo) / 2]), 'rgba(255,128,230,.8)', 1, true); }
+    }
+    if (pieza.muros.length >= 2) linea(abierta, '#ffd91a', 2.5, false);
+    for (const m of pieza.muros) { const l = lineaDe(m); linea([l.a, l.b], '#fff', 1.5, false); }
+    for (const v of pieza.vanos) linea([plano(v.a), plano(v.b)], '#6cf', 3, false);
+    for (const m of pieza.muebles) { const ux = [Math.cos(m.ang), Math.sin(m.ang)], uy = [-ux[1], ux[0]]; linea([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [m.c[0] + (ux[0] * a * m.ancho + uy[0] * b * m.fondo) / 2, m.c[1] + (ux[1] * a * m.ancho + uy[1] * b * m.fondo) / 2]), 'rgba(255,128,230,.9)', 1, true); }
+    if (pp && pm) linea([pp, pm], mira.recto ? '#3f6' : '#ffd91a', 1.5, false);
+    // cámara: punto con un cono hacia donde mira
+    const sc = X(pc), d = camDir, a = Math.atan2(-d[1], d[0]);
+    g.fillStyle = 'rgba(255,255,255,.25)'; g.beginPath(); g.moveTo(sc[0], sc[1]); g.arc(sc[0], sc[1], 18, a - 0.5, a + 0.5); g.closePath(); g.fill();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(sc[0], sc[1], 3.5, 0, 7); g.fill();
+    if (pm) { const s = X(pm); g.strokeStyle = mira.valido ? '#fff' : '#f55'; g.lineWidth = 1.5; g.beginPath(); g.arc(s[0], s[1], 4, 0, 7); g.stroke(); }
+    // escala: 1 m
+    const m1 = vista.esc; g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(6, H - 7); g.lineTo(6 + m1, H - 7); g.stroke();
+    g.fillStyle = '#fff'; g.font = '9px system-ui, sans-serif'; g.fillText('1 m', 8 + m1, H - 4);
+  }
+  if ($mini) $mini.addEventListener('click', () => { $mini.classList.toggle('grande'); vista = null; });
+
   function textoMedida() {
     const y0 = pisoY();
     if (!mira) return '';
@@ -387,6 +438,7 @@
     if (!pose) return;
 
     const pc = pose.transform && pose.transform.position; if (pc) cam = [pc.x, pc.y, pc.z];
+    if (pose.transform && pose.transform.matrix) { const m = pose.transform.matrix, f = [-m[8], m[10]], L = Math.hypot(f[0], f[1]); if (L > 0.1) camDir = [f[0] / L, f[1] / L]; }
     mira = null;
     const hits = fuenteHit ? frame.getHitTestResults(fuenteHit) : [];
     if (hits.length) {
@@ -431,13 +483,14 @@
       dibujarEscena();
     }
     $medida.textContent = textoMedida();
+    if ((nCuadro++ % 3) === 0) miniatura();
     if (performance.now() > avisoHasta && !mira) $estado.textContent = 'Apunta al piso o a un muro y mueve el teléfono despacio';
   }
 
   async function iniciar(fin) {
     alSalir = fin;
     sesionId = D.nuevoId('s');
-    pieza = piezaNueva(); cerradas = []; pisosY = []; pisoAnterior = null; salirSinGuardar = false;
+    pieza = piezaNueva(); cerradas = []; vista = null; pisosY = []; pisoAnterior = null; salirSinGuardar = false;
     // La capa se muestra recién cuando la cámara abrió: si no abre, no debe quedar encima de la página.
     capa.hidden = true;
     const pedido = navigator.xr.requestSession('immersive-ar', {

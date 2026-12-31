@@ -68,6 +68,7 @@
     <div id="ar-medida" class="ar-medida"></div>
   </div>
   <div class="ar-mira" aria-hidden="true"></div>
+  <canvas id="ar-mini" class="ar-mini" title="Plano en curso: tócalo para agrandarlo"></canvas>
   <div class="ar-esquina">
     <button class="ar-btn chico" id="ar-nueva"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Pieza</span></button>
     <button class="ar-btn chico" id="ar-salir"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L19 7"/></svg><span>Terminar</span></button>
@@ -100,7 +101,7 @@
   <h2>Cómo se usa</h2>
   <ol>
     <li><b>Levantar con la cámara</b> (Chrome en Android con ARCore). Apunta al piso y mueve el teléfono despacio hasta que aparezca el círculo.</li>
-    <li><b>Muros:</b> por cada muro marca <b>dos puntos</b> donde se vea, lo más separados posible: al pie del muro, en el piso, o sobre el muro mismo, por encima de los muebles. Las esquinas salen solas al cruzar cada muro con el siguiente, aunque estén tapadas. Ve en orden, dando la vuelta a la pieza. Al final, <b>Cerrar pieza</b>. Con <b>Escuadra</b> encendida, un muro casi perpendicular o paralelo al anterior se endereza solo (la línea se pone verde). Los modos (Altura, Puerta, Mueble…) se eligen con el botón de abajo a la izquierda.</li>
+    <li><b>Muros:</b> por cada muro marca <b>dos puntos</b> donde se vea, lo más separados posible: al pie del muro, en el piso, o sobre el muro mismo, por encima de los muebles. Las esquinas salen solas al cruzar cada muro con el siguiente, aunque estén tapadas. Ve en orden, dando la vuelta a la pieza. Al final, <b>Cerrar pieza</b>. El recuadro de la derecha muestra el plano que se va armando (tócalo para agrandarlo). Con <b>Escuadra</b> encendida, un muro casi perpendicular o paralelo al anterior se endereza solo (la línea se pone verde). Los modos (Altura, Puerta, Mueble…) se eligen con el botón de abajo a la izquierda.</li>
     <li><b>Altura:</b> apunta a la línea donde el muro se junta con el cielo y toca <b>Marcar</b>. Si el teléfono no reconoce el muro, la escribes después en el plano.</li>
     <li><b>Puerta o ventana:</b> marca en el piso, al pie de cada borde del vano, los dos puntos. Se pegan solos al muro más cercano.</li>
     <li><b>Mueble:</b> marca dos esquinas opuestas (encima del mueble o al pie). <b>Cota:</b> los dos extremos de lo que quieras medir. <b>Nota:</b> un punto; el texto lo escribes después.</li>

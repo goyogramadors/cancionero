@@ -101,6 +101,10 @@ dialog .nota { color: var(--gris); font-size: 14px; }
 .ar-medida { margin-top: 8px; font-size: 30px; font-weight: 700; text-shadow: 0 1px 4px #000; min-height: 36px; }
 .ar-mira { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px;
   border-radius: 50%; border: 2px solid rgba(255,255,255,.8); }
+.ar-mini { position: absolute; right: 8px; bottom: calc(190px + env(safe-area-inset-bottom)); width: 120px; height: 120px;
+  pointer-events: auto; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.6); border-radius: 10px; }
+.ar-mini.grande { width: min(62vw, 260px); height: min(62vw, 260px); }
+@media (orientation: landscape) and (max-height: 500px) { .ar-mini { bottom: auto; top: calc(48px + env(safe-area-inset-top)); } }
 .ar-esquina { position: absolute; right: 8px; top: max(8px, env(safe-area-inset-top)); display: flex; gap: 6px; }
 .ar-abajo { padding: 8px; padding-bottom: max(12px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
 .ar-modos { pointer-events: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; align-self: flex-start;
