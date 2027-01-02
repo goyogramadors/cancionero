@@ -143,19 +143,53 @@ code { background: var(--fondo); padding: 1px 5px; border-radius: 4px; }
 
 .aviso { position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%); background: var(--tinta); color: var(--fondo); padding: 10px 18px; border-radius: 999px; z-index: 30; font-weight: 500; max-width: calc(100vw - 32px); text-align: center; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 
+/* engranajes */
+.btn i { font-style: normal; }
+.engranaje { border: 1.5px solid var(--linea); background: #fff; border-radius: 8px; width: 30px; height: 30px; font-size: 16px; line-height: 1; cursor: pointer; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.engranaje:hover { border-color: var(--tinta); }
+.clip .ceng { position: absolute; left: 4px; top: 4px; width: 26px; height: 26px; font-size: 14px; background: rgba(255,255,255,.9); border-color: transparent; z-index: 2; }
+.clip .et { left: 36px; top: 8px; }
+.cabeza .f2 .ms { width: 26px; height: 26px; }
+
+/* celular: todo en filas delgadas para dejar lugar a las pistas */
 @media (max-width: 720px) {
-  :root { --cab: 150px; }
-  .barra { flex-wrap: wrap; gap: 8px; }
+  :root { --cab: 118px; --alto: 64px; }
+  .barra { flex-wrap: nowrap; gap: 6px; padding: 6px 10px; }
   .barra h1 { font-size: 0; gap: 0; }
-  .nombre { order: 3; flex-basis: 100%; max-width: none; font-size: 16px; }
-  .barra .der .btn:not(.icono) { padding: 6px 10px; font-size: 13px; }
-  .zoom span { display: none; }
-  .tarjeta { flex-basis: 150px; }
+  .barra h1 img { width: 26px; height: 26px; }
+  .nombre { font-size: 15px; min-width: 0; }
+  .barra .der { gap: 4px; }
+  .barra .der .btn, .transporte .btn { min-height: 36px; }
+  .barra .der .btn { width: 36px; padding: 0; }
+  .barra .der .btn span, #b-metro span, #b-grabar .tx, #b-tocar .tx, .bpm-et, .zoom span { display: none; }
+  .transporte { flex-wrap: nowrap; gap: 6px; padding: 6px 10px; overflow-x: auto; scrollbar-width: none; }
+  .transporte::-webkit-scrollbar { display: none; }
+  .transporte > * { flex: none; }
+  #b-tocar { min-width: 52px; padding: 0 14px; }
+  #b-grabar { padding: 0 13px; }
+  #b-inicio { width: 36px; padding: 0; }
+  #b-metro { width: 36px; padding: 0; font-size: 18px; }
+  .reloj { min-width: 44px; }
+  .reloj b { font-size: 16px; }
+  .reloj small { font-size: 11px; }
+  .grupo { min-height: 36px; padding: 2px 4px; }
+  .grupo button { width: 26px; height: 26px; }
+  .grupo input { width: 38px; font-size: 15px; }
+  .regla-fila { height: 22px; }
+  .cabeza { padding: 5px 5px 5px 7px; }
+  .cabeza .ico { font-size: 15px; }
+  .tnombre { font-size: 13px; }
+  .cabeza .vol { display: none; }
+  .cabeza .f2 { justify-content: space-between; }
+  .agregar { gap: 6px; padding: 6px 10px; }
+  .tarjeta { flex: 0 0 auto; grid-template-columns: auto auto; padding: 6px 10px; column-gap: 6px; border-radius: 10px; }
+  .tarjeta i { font-size: 18px; grid-row: auto; }
+  .tarjeta b { font-size: 13px; }
   .tarjeta span { display: none; }
-  .cabeza .bfx { padding: 2px 8px; font-size: 12px; }
-  .barra h1 img { display: none; }
-  .barra .der { margin-left: 0; }
-  .panel { bottom: 84px; max-height: 52vh; }
+  .panel { left: 0; right: 0; bottom: 0; width: 100%; max-height: 62vh; border-radius: 16px 16px 0 0; border-width: 1.5px 0 0; padding: 12px 14px; }
+  .aviso { bottom: 70px; }
+  .grabando { top: 70px; min-width: 0; width: calc(100vw - 20px); }
+  .medidor { width: 160px; }
   .vel { min-width: 120px; }
   .fila input[type=range] { min-width: 100px; }
 }
