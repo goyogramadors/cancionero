@@ -54,6 +54,7 @@
   /* ================= dibujo ================= */
   function dibujar() {
     var p = S.p;
+    S.alto = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--alto'), 10) || 78;
     $('#nombre').value = p.nombre;
     $('#bpm').value = p.bpm;
     $('#compas').value = p.compas;
@@ -72,10 +73,11 @@
       h.innerHTML =
         '<div class="f1"><span class="ico" title="' + NOMBRES_INST[t.instrumento] + '">' + (ICONOS[t.instrumento] || '🎵') + '</span>' +
         '<input class="tnombre" value="' + U.esc(t.nombre) + '" aria-label="Nombre de la pista" maxlength="40">' +
-        '<button class="ms m' + (t.mute ? ' on' : '') + '" title="Silenciar esta pista" aria-pressed="' + t.mute + '">M</button>' +
-        '<button class="ms s' + (t.solo ? ' on' : '') + '" title="Escuchar sólo esta pista" aria-pressed="' + t.solo + '">S</button></div>' +
-        '<div class="f2"><input type="range" class="vol" min="0" max="100" value="' + Math.round(t.vol * 100) + '" aria-label="Volumen de ' + U.esc(t.nombre) + '">' +
-        '<button class="btn chico bfx">Sonido</button></div>';
+        '</div><div class="f2">' +
+        '<button class="ms m' + (t.mute ? ' on' : '') + '" title="M = silenciar: esta pista deja de sonar" aria-label="Silenciar ' + U.esc(t.nombre) + '" aria-pressed="' + t.mute + '">M</button>' +
+        '<button class="ms s' + (t.solo ? ' on' : '') + '" title="S = solo: suena sólo esta pista" aria-label="Sólo ' + U.esc(t.nombre) + '" aria-pressed="' + t.solo + '">S</button>' +
+        '<input type="range" class="vol" min="0" max="100" value="' + Math.round(t.vol * 100) + '" aria-label="Volumen de ' + U.esc(t.nombre) + '">' +
+        '<button class="engranaje bfx" title="Ajustes de la pista: volumen y sonido" aria-label="Ajustes de ' + U.esc(t.nombre) + '">⚙</button></div>';
       cab.appendChild(h);
 
       var c = document.createElement('div');
@@ -105,6 +107,9 @@
     var f = P.factor(p, cl);
     et.textContent = (cl.modo === 'loop' ? '↻ ' : '') + nombre + (Math.abs(f - 1) > 0.004 && !cl.ritmo ? ' · ' + Math.round(f * 100) + '%' : '') + (cl.semitonos ? ' · ' + (cl.semitonos > 0 ? '+' : '') + cl.semitonos : '');
     d.appendChild(et);
+    var eng = document.createElement('button');
+    eng.className = 'engranaje ceng'; eng.textContent = '⚙'; eng.title = 'Editar este tramo'; eng.setAttribute('aria-label', 'Editar ' + (nombre || 'tramo'));
+    d.appendChild(eng);
     if (cl.modo === 'loop') {
       var asa = document.createElement('i'); asa.className = 'asa'; asa.title = 'Arrastra para repetir más o menos'; d.appendChild(asa);
     }
@@ -269,7 +274,7 @@
     var h = e.target.closest('.cabeza'); if (!h) return; var t = pista(h.dataset.id);
     if (e.target.classList.contains('m')) { t.mute = !t.mute; cambio(); }
     else if (e.target.classList.contains('s')) { t.solo = !t.solo; cambio(); }
-    else if (e.target.classList.contains('bfx') || e.target.classList.contains('ico')) { S.sel = { pista: t.id }; dibujar(); abrirPanelPista(); }
+    else if (e.target.closest('.bfx') || e.target.classList.contains('ico')) { S.sel = { pista: t.id }; dibujar(); abrirPanelPista(); }
   });
 
   /* ================= tramos: arrastrar y elegir ================= */
@@ -278,14 +283,15 @@
     var d = e.target.closest('.clip');
     if (!d) { if (e.target.closest('.carril') || e.target === $('#carriles')) { irA(e.clientX); if (S.sel) { S.sel = null; cerrarPanel(); dibujar(); } } return; }
     var t = pista(d.dataset.pista), cl = clipDe(t, d.dataset.id);
-    arr = { d: d, t: t, cl: cl, x: e.clientX, ini: cl.inicio, hasta: cl.hasta, asa: e.target.classList.contains('asa'), movido: false };
+    if (e.target.closest('.ceng')) { e.preventDefault(); S.sel = { pista: t.id, clip: cl.id }; dibujar(); abrirPanelClip(); return; }
+    arr = { d: d, t: t, cl: cl, x: e.clientX, umbral: e.pointerType === 'touch' ? 14 : 5, ini: cl.inicio, hasta: cl.hasta, asa: e.target.classList.contains('asa'), movido: false };
     d.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
   $('#carriles').addEventListener('pointermove', function (e) {
     if (!arr) return;
     var dx = e.clientX - arr.x;
-    if (Math.abs(dx) > 4) arr.movido = true;
+    if (Math.abs(dx) > arr.umbral) arr.movido = true;
     if (!arr.movido) return;
     var db = dx / S.zoom, cl = arr.cl, s = spb();
     if (arr.asa) {
@@ -399,7 +405,8 @@
   /* ================= panel de una pista (su sonido) ================= */
   function abrirPanelPista() {
     var t = pista(S.sel && S.sel.pista); if (!t) return cerrarPanel();
-    var html = '<h3>' + ICONOS[t.instrumento] + ' Sonido de ' + U.esc(t.nombre) + '</h3>' +
+    var html = '<h3>' + ICONOS[t.instrumento] + ' ' + U.esc(t.nombre) + '</h3>' +
+      '<div class="fila"><span>Volumen</span><input type="range" id="p-vol" min="0" max="100" value="' + Math.round(t.vol * 100) + '"></div>' +
       '<div class="fila"><span>Instrumento</span><select id="p-inst">' + Object.keys(NOMBRES_INST).map(function (k) { return '<option value="' + k + '"' + (k === t.instrumento ? ' selected' : '') + '>' + ICONOS[k] + ' ' + NOMBRES_INST[k] + '</option>'; }).join('') + '</select></div>' +
       '<div class="fila"><span>Ajustes rápidos</span><div class="chips">' + PRESETS.map(function (pr, i) { return '<button class="chip" data-i="' + i + '">' + pr.n + '</button>'; }).join('') + '</div></div>' +
       FX_INFO.map(function (f) { return '<div class="fila" title="' + f[2] + '"><span>' + f[1] + '<small>' + f[2] + '</small></span><input type="range" min="0" max="100" data-fx="' + f[0] + '" value="' + Math.round((t.fx[f[0]] || 0) * 100) + '"></div>'; }).join('') +
@@ -409,6 +416,7 @@
     pn.querySelector('#p-inst').onchange = function () { t.instrumento = this.value; cambio(); abrirPanelPista(); };
     U.$$('.chip', pn).forEach(function (b) { b.onclick = function () { t.fx = U.copia(PRESETS[+b.dataset.i].fx); cambio(); abrirPanelPista(); ME.aviso('Ajuste "' + PRESETS[+b.dataset.i].n + '" aplicado.'); }; });
     U.$$('[data-fx]', pn).forEach(function (r) { r.oninput = function () { t.fx[r.dataset.fx] = r.value / 100; M.actualizarMezcla(S.p); guardar(); }; });
+    pn.querySelector('#p-vol').oninput = function () { t.vol = this.value / 100; M.actualizarMezcla(S.p); guardar(); var v = U.$('.cabeza[data-id="' + t.id + '"] .vol'); if (v) v.value = this.value; };
     pn.querySelector('#p-pan').oninput = function () { t.pan = this.value / 100; M.actualizarMezcla(S.p); guardar(); };
     pn.querySelector('#p-grabar').onclick = function () { dialogoGrabar(t.id); };
     var b = pn.querySelector('#p-borrar');
@@ -695,8 +703,8 @@
       '<li><b>Grabar:</b> elige "Un loop" para una base corta (por ejemplo 4 compases de guitarra) que se repite sola, o "Libre" para una parte larga, como la voz de toda la canción. Graba siempre desde donde está el cabezal.</li>' +
       '<li><b>Mover un tramo:</b> arrástralo. Para que un loop dure más, tira de la manilla de su borde derecho.</li>' +
       '<li><b>Tocar un tramo</b> abre sus opciones: loop o entero, velocidad (sin cambiar el tono), "Cuadrar con el compás", tono y desde dónde empieza.</li>' +
-      '<li><b>Sonido</b> (en cada pista): ajustes rápidos como "Voz de estudio", o a mano: Limpiar, Compresión, Brillo y Sala.</li>' +
-      '<li><b>M</b> silencia una pista y <b>S</b> deja sonar sólo esa.</li>' +
+      '<li><b>⚙ de la pista</b>: ajustes rápidos como "Voz de estudio", o a mano: Limpiar, Compresión, Brillo y Sala.</li>' +
+      '<li><b>M</b> (silenciar): esa pista deja de sonar. <b>S</b> (solo): suena sólo esa pista y las demás se callan. El <b>⚙</b> de cada pista abre su volumen y su sonido; el ⚙ de cada tramo, sus opciones.</li>' +
       '<li><b>Exportar mezcla</b> descarga la canción en un archivo WAV.</li></ol>' +
       '<p class="nota">Todo se guarda solo en este navegador. Barra espaciadora: tocar o pausar.</p>');
   };
